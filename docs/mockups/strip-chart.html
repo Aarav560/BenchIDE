@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Strip chart mockup</title>
+<meta name="claude:search" content="A mockup of a desktop code editor for microcontroller boards styled as a pen recorder: white chart paper, blue grid, ink radar plot, and one time strip that records builds, uploads and sensor data together and can be rewound.">
+<meta name="viewport" content="width=1200">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;700&family=Overpass+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="base.css">
+<style>
+:root{--ui:Overpass,"Segoe UI",sans-serif;--mono:"Overpass Mono",Consolas,monospace;
+--paper:#fff;--grid:#cfe3ee;--grid2:#9cc5da;--ink:#14233f;--soft:#4c6078;--red:#d01f3c;--blue:#1767b5;
+--caret:#d01f3c;--focus:#1767b5;--err:#d01f3c;--errink:#fff;--errband:#fbe1e5;--fill:#a5d0ea;--runw:112;--runx:220}
+body{background:var(--paper);color:var(--ink)}
+#app{height:100%;display:grid;grid-template:58px minmax(0,1fr) 238px/calc(var(--split)*100%) 9px minmax(0,1fr)}
+header{grid-column:1/-1;display:flex;align-items:center;gap:18px;padding:0 20px;border-bottom:1.5px solid var(--ink)}
+header strong{font-size:19px}
+.sel{border:0;background:none;font-weight:600}
+#status{margin-left:auto;color:var(--soft)}
+#run{height:36px;border:1.5px solid var(--ink);border-radius:18px 0 0 18px;background:var(--ink);color:#fff;font-weight:700}
+#run[data-state=busy]{background:#fff;color:var(--ink)}#run[data-state=idle]::before{display:none}
+#more{width:34px;border:1.5px solid var(--ink);border-left:0;border-radius:0 18px 18px 0;background:#fff}
+#menu{top:42px;left:0;background:#fff;border:1.5px solid var(--ink)}#menu button:hover{background:#e6f1f7}#menu p{border-top:1px solid var(--grid2);color:var(--soft)}
+#ed{padding-top:12px}#gut{color:#6d8198;top:0}
+#code .k{color:var(--blue);font-weight:600}#code .f{color:var(--ink);font-weight:600}#code .s{color:#a01a5c}#code .n{color:var(--red)}#code .p{color:#5a6d84}#code .c{color:#6d8198}
+#split{background:linear-gradient(90deg,transparent 4px,var(--ink) 4px 5px,transparent 5px)}
+#right{position:relative;overflow:hidden;background:linear-gradient(var(--grid) 1px,transparent 1px) 0 -1px/22px 22px,linear-gradient(90deg,var(--grid) 1px,transparent 1px) -1px 0/22px 22px}
+#pins{position:absolute;right:calc(var(--open)*14px);top:calc(4% + var(--open)*0px);width:calc(100% - var(--open)*66%);height:calc(88% - var(--open)*62%)}
+#panel{position:absolute;left:0;bottom:0;width:100%;height:calc(8% + var(--open)*72%);opacity:var(--open)}
+#tools{position:absolute;left:18px;top:14px;display:flex;gap:16px;opacity:var(--open);align-items:baseline}
+#tools h2{font-size:19px}#tools button,footer button{border:0;border-bottom:1.5px solid var(--ink);background:none;padding:4px 0}
+#tools [aria-pressed=true]{color:var(--red);border-color:var(--red)}
+#read{position:absolute;left:18px;top:56px;opacity:var(--open);font-variant-numeric:tabular-nums;font-size:16px;line-height:1.5}
+.morphing #panel{visibility:hidden}
+#ghost{background:#1767b526;border:2px solid var(--blue);border-radius:4px}
+#uno .pcb,#uno .metal,#uno .jack,#uno .hdr{fill:#fff;stroke:var(--ink);stroke-width:2.5}#uno .chip{fill:#fff;stroke:var(--ink);stroke-width:2}#uno .hole{fill:#fff;stroke:var(--ink);stroke-width:2}
+#uno text{fill:var(--ink)}#uno .lead{stroke:var(--red)}#uno .use{fill:var(--red);paint-order:stroke;stroke:#fff;stroke-width:6px}#uno .led{fill:#fff;stroke:var(--ink);stroke-width:2}#uno .led.on{fill:var(--red)}
+#uno .pin rect{fill:#fff;stroke:var(--ink);stroke-width:1.5}#uno .used rect{fill:var(--red);stroke:var(--red)}
+footer{grid-column:1/-1;border-top:1.5px solid var(--ink);display:grid;grid-template-rows:minmax(0,1fr) 62px;position:relative}
+#strip{touch-action:none;cursor:ew-resize}
+#tape{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:18px;border-top:1px solid var(--grid2);padding:10px 20px;align-items:start}
+#tape b{line-height:19px}#raw{height:38px}#meta{display:flex;gap:16px;color:var(--soft);line-height:19px}#clear{padding:0}
+</style></head><body>
+<div id="app">
+<header><strong>BenchIDE</strong>
+<div id="runbox"><button id="run"><span id="runlabel">Run</span></button><button id="more" aria-label="Run options" aria-expanded="false"><svg width="12" height="8"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+<div id="menu" hidden><button data-mode="verify">Verify only</button><button data-mode="upload">Upload only</button><p>After upload, opens Radar</p></div></div>
+<select class="sel" aria-label="File"><option>radar.ino</option><option>notes.md</option></select><select class="sel" aria-label="Board"><option>Arduino Uno, COM3</option><option>ESP32, COM5</option></select>
+<span id="status" role="status"></span></header>
+<div id="ed"></div><div id="split"></div>
+<div id="right"><div id="pins"></div><div id="panel"><canvas id="cv" role="img" aria-label="Radar plot"></canvas></div><div id="tools"><h2>Radar</h2><button id="hold" aria-pressed="false">Hold</button><button id="range">Range <span>40 cm</span></button><button id="close">Close</button></div><p id="read"></p></div>
+<footer><canvas id="strip" role="img" aria-label="Time strip of builds and readings. Drag to rewind."></canvas><div id="tape"><b>Serial</b><pre id="raw"></pre><div id="meta"><span id="count">0 readings</span><span id="bad">0 bad</span><button id="clear">Clear</button></div></div></footer>
+</div>
+<script src="core.js"></script>
+<script>
+{
+const PX = 72, INK = '#14233f', RED = '#d01f3c', BLUE = '#1767b5';   // PX: paper speed, pixels per second
+let paper = 0, last = 0, lit = 0;                                 // the paper only moves while something is recorded
+const log = [];                                                   // [paper position, real time]
+const strip = $('#strip'), xOf = t => { for (let i = log.length - 1; i > 0; i--) if (log[i - 1][1] <= t) { const [p0, t0] = log[i - 1], [p1, t1] = log[i]; return p0 + (p1 - p0) * clamp((t - t0) / (t1 - t0 || 1), 0, 1); } return log[0]?.[0] ?? 0; };
+strip.onpointerdown = e => { strip.setPointerCapture(e.pointerId); const go = m => { const edge = strip.clientWidth - 96, pos = paper - (edge - m.offsetX), i = log.findIndex(q => q[0] >= pos); App.rewind = i < 0 ? null : log[i][1]; }; go(e); strip.onpointermove = go; };
+strip.onpointerup = strip.onpointercancel = () => { strip.onpointermove = null; App.rewind = null; };
+function drawStrip(now) {
+  const moving = (App.live || App.busy) && !App.rewind && !App.hold, dt = Math.min(50, now - last); last = now;
+  if (moving) { paper += dt / 1000 * PX; log.push([paper, now]); if (log.length > 9000) log.splice(0, 3000); }
+  const { g, w, h } = fit(strip), edge = w - 96, X = t => edge - (paper - xOf(t));
+  g.lineWidth = 1; for (let y = 0; y < h; y += 11) { g.strokeStyle = y % 55 ? '#e2eef5' : '#9cc5da'; g.beginPath(); g.moveTo(0, y + .5); g.lineTo(w, y + .5); g.stroke(); }
+  for (let x = edge - paper % 22; x > 0; x -= 22) { g.strokeStyle = '#d4e6f0'; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+  const yB = 40, ang = a => h - 12 - a / 180 * (h - 78), dist = d => h - 12 - clamp(d, 0, 80) / 80 * (h - 78);
+  // build and upload: one pen that steps up while there is work
+  g.strokeStyle = INK; g.lineWidth = 2; g.beginPath(); let up = false; g.moveTo(Math.max(0, edge - paper), yB);
+  g.font = '600 13px Overpass'; g.fillStyle = INK; const words = [];
+  for (const e of App.events) { const x = X(e.t); if (x < -160) { up = !/Done|Failed/.test(e.name); g.moveTo(0, up ? yB - 14 : yB); continue; }
+    const next = !/Done|Failed/.test(e.name); g.lineTo(x, up ? yB - 14 : yB); g.lineTo(x, next ? yB - 14 : yB); g.moveTo(x, yB + 4); g.lineTo(x, up || next ? yB - 14 : yB); g.moveTo(x, next ? yB - 14 : yB); up = next; words.push([e.name, x]); }
+  g.lineTo(edge, up ? yB - 14 : yB); g.stroke();
+  let free = -99; for (const [t, x] of words) { if (x < free) continue; g.fillStyle = t === 'Failed' ? RED : INK; g.fillText(t, x + 4, 16); free = x + g.measureText(t).width + 12; }
+  const trace = (key, f, colour) => { g.strokeStyle = colour; g.lineWidth = 1.6; g.beginPath(); let pen = false, lt = 0; for (const r of App.readings) { const x = X(r.t); if (x < -5) continue; if (r.t - lt > 300) pen = false; pen ? g.lineTo(x, f(r[key])) : g.moveTo(x, f(r[key])); pen = true; lt = r.t; } g.stroke(); };
+  trace('d', dist, RED); trace('a', ang, BLUE);
+  g.fillStyle = '#fff'; g.fillRect(edge + 1, 0, 96, h); g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.moveTo(edge + .5, 0); g.lineTo(edge + .5, h); g.stroke();
+  const r = App.readings.at(-1), nib = (y, c, t) => { g.fillStyle = c; g.beginPath(); g.moveTo(edge - 1, y); g.lineTo(edge + 12, y - 6); g.lineTo(edge + 12, y + 6); g.fill(); g.fillText(t, edge + 18, y + 4); };
+  let ya = r ? ang(r.a) : h - 40, yd = r ? dist(r.d) : h - 18; if (Math.abs(ya - yd) < 16) ya = yd - 16;
+  nib(up ? yB - 14 : yB, INK, 'Build'); nib(ya, BLUE, r ? `Angle ${r.a}°` : 'Angle'); nib(yd, RED, r ? `${r.d} cm` : 'Distance');
+  if (!log.length) { g.fillStyle = '#4c6078'; g.font = '400 15px Overpass'; g.fillText('Builds, uploads and readings are recorded here on one time line. Drag the paper to rewind.', 20, h / 2 + 12); }
+  if (App.rewind) { const x = X(App.rewind); g.strokeStyle = INK; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); const s = `${((now - App.rewind) / 1000).toFixed(1)} s ago`; g.font = '600 13px Overpass'; const tw = g.measureText(s).width + 14, bx = clamp(x, 0, edge - tw); g.fillStyle = INK; g.fillRect(bx, h - 22, tw, 22); g.fillStyle = '#fff'; g.fillText(s, bx + 7, h - 7); }
+}
+start({ split: .47, draw(T, now) {
+  drawStrip(now);
+  const { g, w, h } = fit($('#cv')), open = clamp(App.openSpring.x, 0, 1); lit = App.openSpring.target ? Math.min(1, lit + .022) : 0; if (App.reduced && App.openSpring.target) lit = 1;
+  if (open < .03) return;
+  const p = polar(w, h, 32), s = snapshot(T), k = p.R / App.range;
+  g.strokeStyle = '#5f9cbd'; g.lineWidth = 1.2; g.font = '400 13px Overpass'; g.fillStyle = '#4c6078'; g.textAlign = 'center';
+  for (let i = 1; i <= 4; i++) { p.arc(g, p.R * i / 4, 180 * (1 - lit), 180); g.stroke(); g.fillText(App.range * i / 4, p.cx + p.R * i / 4, p.cy + 18); }  // the pen draws the axes
+  for (let a = 0; a <= 180; a += 15) { g.lineWidth = a % 45 ? .6 : 1.2; g.beginPath(); g.moveTo(p.cx, p.cy); g.lineTo(...p.at(a, p.R * lit)); g.stroke(); if (a % 45 === 0 && a % 180) { const [x, y] = p.at(a, p.R + 13); g.fillText(a + '°', x, y + 3); } }
+  if (!s.head) return;
+  for (let i = 0; i < 40; i++) { const a = s.angle - s.dir * i * 1.1; if (a < 15 || a > 165) continue; g.strokeStyle = `rgba(23,103,181,${.75 * (1 - i / 40) ** 2})`; g.lineWidth = i ? 1 : 2.2; g.beginPath(); g.moveTo(p.cx, p.cy); g.lineTo(...p.at(a, p.R)); g.stroke(); }
+  for (const q of s.hits) { if (q.d > App.range) continue; const [x, y] = p.at(q.a, q.d * k), wet = 1 - Math.exp(-q.age / .12), dry = .16 + .84 * Math.exp(-q.age / 2.2);
+    g.fillStyle = `rgba(208,31,60,${dry})`; g.beginPath(); g.arc(x, y, 2 + 2.6 * wet, 0, 7); g.fill(); if (q.age < .5) { g.fillStyle = `rgba(208,31,60,${.22 * (1 - q.age * 2)})`; g.beginPath(); g.arc(x, y, 5 + 22 * q.age, 0, 7); g.fill(); } }
+  $('#read').textContent = App.rewind ? `Rewound: ${s.head.a}°, ${s.head.d} cm` : `${s.head.a}°, ${s.head.d} cm`;
+} });
+}
+</script></body></html>

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>BenchIDE looks</title>
+<meta name="claude:search" content="Three clickable visual directions for BenchIDE, a desktop code editor for microcontroller boards: Faceplate, Strip chart and Solder mask. Press Run in each to see the upload turn into a live radar.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;min-width:0}html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:#fff;color:#15181c;font:15px/1.35 "Segoe UI",system-ui,sans-serif}
+nav{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:6px 12px;border-bottom:1px solid #15181c}
+button,label{font:inherit;color:inherit;min-height:40px;padding:0 12px;border:0;background:none;cursor:pointer;display:flex;align-items:center;gap:7px;border-radius:4px}
+button:hover{background:#eceff1}[aria-pressed=true],[aria-pressed=true]:hover{background:#15181c;color:#fff}
+p{margin:0;flex:1 1 280px;padding:0 8px;color:#454c54}
+main{flex:1;overflow:auto;background:#fff}#size{position:relative;overflow:hidden}iframe{border:0;display:block;transform-origin:0 0}
+:focus-visible{outline:2px solid #15181c;outline-offset:2px}
+@media(max-width:700px){p{display:none}button,label{padding:0 8px}}
+</style></head><body>
+<nav><button data-v="faceplate">Faceplate</button><button data-v="strip-chart">Strip chart</button><button data-v="solder-mask">Solder mask</button>
+<p id="about"></p><button data-do="run">Press Run</button><button data-do="error">Show an error</button><button data-do="reset">Reset</button><label><input type="checkbox" id="calm">Reduce motion</label></nav>
+<main><div id="size"><iframe id="f" title="Mockup"></iframe></div></main>
+<script>
+{
+const ABOUT = { 'faceplate': 'The front of a bench instrument. The display is always there; its keys sit beside it.', 'strip-chart': 'Ink on chart paper. Builds and readings share one time line; drag it to rewind the radar.', 'solder-mask': 'The app is a circuit board. Copper joins each line of code to its pin and carries the upload.' };
+const f = document.getElementById('f'), main = document.querySelector('main'), calm = document.getElementById('calm');
+const send = bench => f.contentWindow.postMessage({ bench }, '*');
+function size() { const w = main.clientWidth, h = main.clientHeight, W = Math.max(1200, w), z = Math.max(w / W, .5), H = Math.max(720, Math.floor(h / z)); f.style.cssText = `width:${W}px;height:${H}px;transform:scale(${z})`; document.getElementById('size').style.cssText = `width:${W * z}px;height:${H * z}px`; }
+function show() { const v = ABOUT[location.hash.slice(1)] ? location.hash.slice(1) : 'faceplate'; f.src = v + '.html'; f.title = v.replace('-', ' ') + ' mockup'; document.getElementById('about').textContent = ABOUT[v]; document.querySelectorAll('[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); }
+document.querySelector('nav').onclick = e => { const b = e.target.closest('button'); if (b?.dataset.v) location.hash = b.dataset.v; if (b?.dataset.do) send(b.dataset.do); };
+calm.checked = matchMedia('(prefers-reduced-motion: reduce)').matches; calm.onchange = () => send({ reduced: calm.checked }); f.onload = () => send({ reduced: calm.checked });
+addEventListener('hashchange', show); addEventListener('resize', size); size(); show();
+}
+</script></body></html>

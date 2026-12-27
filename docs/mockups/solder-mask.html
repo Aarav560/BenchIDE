@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Solder mask mockup</title>
+<meta name="claude:search" content="A mockup of a desktop code editor for microcontroller boards styled as a circuit board: teal solder mask, white silkscreen lettering and copper traces that carry the upload from the Run button through the board to a radar panel.">
+<meta name="viewport" content="width=1200">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wdth,wght@80..100,400..700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="base.css">
+<style>
+:root{--ui:Saira,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",Consolas,monospace;
+--mask:#0d5560;--deep:#08404a;--silk:#eef6f2;--soft:#a9cbcb;--dull:#3d7e82;--copper:#e8ac56;--led:#ff6a55;
+--caret:#e8ac56;--focus:#eef6f2;--err:#ff6a55;--errink:#2a0803;--errband:#7b3a3c;--fill:#e8ac56;--runw:122;--runx:140}
+body{background:var(--mask);color:var(--silk);font-stretch:88%}
+#app{height:100%;display:grid;grid-template:78px minmax(0,1fr) 128px/calc(var(--split)*100%) 76px minmax(0,1fr);padding:0 22px 14px;position:relative}
+#traces{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#traces path{fill:none;stroke-width:4;stroke-linejoin:round;stroke:var(--dull)}#traces .hot{stroke:var(--copper)}#traces .thin{stroke-width:2.5}
+#traces circle{fill:var(--mask);stroke:var(--copper);stroke-width:4}
+header{grid-column:1/-1;display:flex;align-items:center;gap:20px;position:relative}
+header strong{font-size:23px;font-weight:600}
+.sel{border:1.5px solid var(--dull);border-radius:16px;background:var(--mask);padding:5px 12px}option{color:#08404a;background:#fff}
+#status{position:absolute;right:0;top:12px;color:var(--soft)}
+#run{height:42px;border:0;border-radius:21px 0 0 21px;background:var(--copper);color:#2b1a02;font-weight:700;font-size:17px}
+#run[data-state=busy]{background:#fbe9cd}
+#more{width:38px;border:0;border-left:2px solid var(--mask);border-radius:0 21px 21px 0;background:var(--copper);color:#2b1a02}
+#menu{top:50px;left:0;background:var(--deep);border:1.5px solid var(--copper);border-radius:8px}#menu button:hover{background:var(--mask)}#menu p{border-top:1px solid var(--dull);color:var(--soft)}
+#edbox{background:var(--deep);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;position:relative}
+.tabs{display:flex;gap:18px;padding:10px 18px;font-weight:600}.tabs span+span{font-weight:400;color:var(--soft)}
+#ed{flex:1}#gut{color:#7fb0b2}
+#code .k{color:#8fd8e8}#code .f{color:#fff;font-weight:500}#code .s{color:#b9e39b}#code .n{color:#f4c179}#code .p,#code .c{color:#92bdbd}
+#split{position:relative}#split::after{content:"";position:absolute;left:3px;top:calc(50% - 22px);width:4px;height:44px;border-radius:2px;background:var(--soft)}
+#right{position:relative}
+#pins{position:absolute;left:0;top:0;width:100%;height:calc(100% - var(--open)*60%)}
+#panel{position:absolute;left:0;right:0;bottom:0;height:calc(var(--open)*57%);border-radius:14px;overflow:hidden;background:var(--deep);box-shadow:inset 0 0 0 2.5px var(--copper);opacity:clamp(0,var(--open)*4,1)}
+#tools{position:absolute;right:16px;top:12px;display:flex;gap:8px}
+#tools button,footer button,footer select{border:1.5px solid var(--dull);border-radius:14px;background:var(--mask);padding:3px 11px}#tools [aria-pressed=true]{background:var(--silk);color:var(--deep)}
+.morphing #panel{visibility:hidden}
+#ghost{background:var(--copper);border-radius:18px}
+#uno .pcb{fill:#0a4751;stroke:var(--silk);stroke-width:3}#uno .metal{fill:#c9d6d5}#uno .jack,#uno .chip,#uno .hdr{fill:#062c33}#uno .hole{fill:var(--mask);stroke:var(--copper);stroke-width:5}
+#uno text{fill:var(--silk)}#uno .lead{stroke:none}#uno .use{fill:var(--copper)}#uno .led{fill:#062c33}#uno .led.on{fill:var(--led)}
+#uno .pin rect{fill:#2f6a70}#uno .used rect{fill:var(--copper)}
+footer{grid-column:1/-1;margin-top:14px;display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px;border-top:2px solid var(--dull);padding-top:10px}
+footer div{display:flex;gap:16px;align-items:center}footer b{font-weight:600;font-size:16px}#count{margin-left:auto}#count,#bad{color:var(--soft);font-variant-numeric:tabular-nums}
+</style></head><body>
+<div id="app"><svg id="traces" aria-hidden="true"></svg>
+<header><strong>BenchIDE</strong>
+<select class="sel" aria-label="Board"><option>Arduino Uno, COM3</option><option>ESP32, COM5</option></select>
+<div id="runbox"><button id="run"><span id="runlabel">Run</span></button><button id="more" aria-label="Run options" aria-expanded="false"><svg width="12" height="8"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+<div id="menu" hidden><button data-mode="verify">Verify only</button><button data-mode="upload">Upload only</button><p>After upload, opens Radar</p></div></div>
+<span id="status" role="status"></span></header>
+<div id="edbox"><div class="tabs"><span>radar.ino</span><span>notes.md</span></div><div id="ed"></div></div>
+<div id="split"></div>
+<div id="right"><div id="pins"></div><div id="panel"><canvas id="cv" role="img" aria-label="Radar panel"></canvas><div id="tools"><button id="hold" aria-pressed="false">Hold</button><button id="range">Range <span>40 cm</span></button><button id="close">Close</button></div></div></div>
+<footer><div><b>Serial</b><select aria-label="Baud rate"><option>9600 baud</option><option>115200 baud</option></select><button id="clear">Clear</button><span id="count">0 readings</span><span id="bad">0 bad</span></div><pre id="raw"></pre></footer>
+</div>
+<script src="core.js"></script>
+<script>
+{
+/* Copper joins the things that are really connected: Run to USB, a line of code to its pin, TX to the panel. */
+const NETS = [['trigPin = 10', 'D10'], ['echoPin = 11', 'D11'], ['attach(12)', 'D12']];
+function layout() {
+  const app = $('#app').getBoundingClientRect(), at = el => { const r = el.getBoundingClientRect(); return { l: r.left - app.left, r: r.right - app.left, t: r.top - app.top, b: r.bottom - app.top, x: (r.left + r.right) / 2 - app.left, y: (r.top + r.bottom) / 2 - app.top }; };
+  if (!$('#uno') || !$('#src')) return;
+  const run = at($('#more')), usb = at($('#uno .metal')), box = at($('#edbox')), ed = at($('#ed')), panel = at($('#panel')), gap = at($('#split'));
+  const lane = gap.r - 8, turn = 12; let out = '';
+  out += `<path id=tRun d="M${run.r} ${run.y}H${lane - turn}L${lane} ${run.y + turn}V${usb.y - turn}L${lane + turn} ${usb.y}H${usb.l + 6}"/><path id=tRunHot class=hot pathLength=100 stroke-dasharray="0 200" d="M${run.r} ${run.y}H${lane - turn}L${lane} ${run.y + turn}V${usb.y - turn}L${lane + turn} ${usb.y}H${usb.l + 6}"/>`;
+  NETS.forEach(([code, id], i) => { const n = lineOf(code); if (n < 0) return; const y = clamp(ed.t + n * 21 + 10 - $('#ed').scrollTop, ed.t + 6, ed.b - 6), pin = at($(`[data-pin=${id}] rect`)), top = at($('#uno')).t - 4 - i * 7, v = gap.l + 20 + i * 11;
+    const used = App.live || App.busy ? 'hot' : '';
+    out += `<path class="thin ${used}" d="M${box.r - 7} ${y}H${v - 7}L${v} ${y + (y > top ? -7 : 7)}V${top + 7}L${v + 7} ${top}H${pin.x - 7}L${pin.x} ${top + 7}V${pin.t}"/><circle cx=${box.r - 11} cy=${y} r=4 />`; });
+  if (App.openSpring?.x > .05) { const tx = at($('[data-pin=D1] rect')), side = at($('#right')).r - 5; out += `<path class=${App.live ? 'hot' : ''} d="M${tx.x} ${tx.t}V${tx.t - 11}H${side - 9}L${side} ${tx.t - 2}V${panel.t}"/>`; }
+  $('#traces').innerHTML = out;
+}
+start({ split: .46, onLayout: layout, draw(T, now) {
+  const hot = $('#tRunHot'); if (hot) hot.setAttribute('stroke-dasharray', `${App.busy ? App.progress * 100 : App.live ? 100 : 0} 200`);
+  if (this.was !== App.live + '' + App.busy) { this.was = App.live + '' + App.busy; layout(); }
+  const { g, w, h } = fit($('#cv')); if (h < 30) return;
+  const p = polar(w, h, 32), s = snapshot(T), k = p.R / App.range;
+  g.strokeStyle = '#4d8d90'; g.lineWidth = 1.3; g.fillStyle = '#c4dedc'; g.font = '400 13px Saira'; g.textAlign = 'center';
+  for (let i = 1; i <= 4; i++) { p.arc(g, p.R * i / 4); g.stroke(); g.fillText(App.range * i / 4, p.cx + p.R * i / 4, p.cy + 18); }
+  for (let a = 0; a <= 180; a += 45) { g.beginPath(); g.moveTo(...p.at(a, p.R * .06)); g.lineTo(...p.at(a, p.R)); g.stroke(); }
+  if (!s.head) return;
+  for (let i = 0; i < 50; i++) { const a = s.angle - s.dir * i; if (a < 15 || a > 165) continue; p.wedge(g, p.R, a, a - s.dir * 1.25); g.fillStyle = `rgba(238,246,242,${.34 * (1 - i / 50) ** 2.2})`; g.fill(); }
+  g.strokeStyle = '#eef6f2'; g.lineWidth = 2; g.beginPath(); g.moveTo(p.cx, p.cy); g.lineTo(...p.at(s.angle, p.R)); g.stroke();
+  for (const q of s.hits) { if (q.d > App.range) continue; const [x, y] = p.at(q.a, q.d * k), fade = .14 + .86 * Math.exp(-q.age / 2.3), bloom = Math.exp(-q.age / .18);
+    g.fillStyle = `rgba(232,172,86,${fade})`; g.beginPath(); g.arc(x, y, 4 + 6 * bloom, 0, 7); g.fill(); g.fillStyle = '#08404a'; if (q.age < 3) { g.beginPath(); g.arc(x, y, 1.4, 0, 7); g.fill(); } }
+  g.textAlign = 'left'; g.fillStyle = '#eef6f2'; g.font = '600 20px Saira'; g.fillText(`${s.head.a}°`, 20, 32); g.fillText(`${s.head.d} cm`, 72, 32);
+} });
+$('#ed').addEventListener('scroll', layout); new ResizeObserver(layout).observe($('#app'));
+}
+</script></body></html>

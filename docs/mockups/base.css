@@ -1,0 +1,38 @@
+/* Structure shared by the three mockups. Everything visual lives in each page. */
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{overflow:hidden;font:14px/1.35 var(--ui)}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer}
+h2,p{margin:0}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+[hidden]{display:none!important}
+#ed{overflow:auto;position:relative;--gut:54px}
+#sheet{position:relative;min-width:max-content;font:13.5px/21px var(--mono)}
+#code,#src{margin:0;padding:0 40px 0 var(--gut);font:inherit;white-space:pre;tab-size:2}
+#code{position:relative;pointer-events:none}
+#code i{font-style:normal}
+#src{position:absolute;inset:0;width:100%;height:100%;border:0;background:none;color:transparent;caret-color:var(--caret);resize:none;overflow:hidden;outline:0}
+#gut{position:absolute;left:0;top:0;width:38px;text-align:right;user-select:none}
+#gut b{display:block;font-weight:400}
+#errband{position:absolute;left:0;right:0;height:21px;background:var(--errband)}
+#err{position:absolute;height:21px;padding:0 9px;white-space:nowrap;font:500 13px/21px var(--ui);opacity:0;transform:translateX(70px);pointer-events:none;transition:transform .38s cubic-bezier(.2,1.25,.4,1),opacity .2s;background:var(--err);color:var(--errink)}
+#err.in{opacity:1;transform:none}
+#runbox{position:relative;display:flex}
+#run{position:relative;overflow:hidden;width:calc(var(--runw)*1px + var(--grow,0)*var(--runx)*1px);transition:width .34s cubic-bezier(.3,1.15,.4,1);white-space:nowrap}
+#run::before{content:"";position:absolute;inset:0;background:var(--fill);transform:scaleX(var(--p,0));transform-origin:0 0}
+#runlabel{position:relative}
+#menu{position:absolute;z-index:30;min-width:240px}
+#menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 12px}
+#menu p{padding:9px 12px;font-size:13px}
+#ghost{position:fixed;z-index:20;pointer-events:none;transition:opacity .25s}
+#raw{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;font:13px/19px var(--mono)}
+#split{cursor:col-resize;touch-action:none}
+canvas{display:block;width:100%;height:100%}
+#uno{width:100%;height:100%;display:block}
+#uno text{font:14px var(--ui)}
+#uno .use{font-size:27px;font-weight:600}
+#uno .mark{font-size:20px}
+#uno .big{font-size:52px;font-weight:700}
+#uno .lead{fill:none;stroke-width:3}
+.still *{transition-duration:.01ms!important}

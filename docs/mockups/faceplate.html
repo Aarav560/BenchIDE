@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Faceplate mockup</title>
+<meta name="claude:search" content="A mockup of a desktop code editor for microcontroller boards styled as the front panel of a bench oscilloscope: painted metal, a yellow Run key, and a glass display with a fading radar sweep.">
+<meta name="viewport" content="width=1200">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@85..100,400..700&family=Red+Hat+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="base.css">
+<style>
+:root{--ui:Archivo,"Segoe UI",sans-serif;--mono:"Red Hat Mono",Consolas,monospace;
+--metal:#c3cac7;--metal2:#b1bab6;--light:#dde2df;--ink:#17211f;--soft:#465350;--glass:#0b1a2b;--key:#f3c62b;--blue:#22549a;
+--caret:#22549a;--focus:#22549a;--err:#b3202c;--errink:#fff;--errband:#f3d3d3;--fill:#f3c62b;--runw:132;--runx:150}
+body{background:var(--metal);color:var(--ink);font-stretch:90%}
+#app{height:100%;display:grid;grid-template:72px minmax(0,1fr) 172px/calc(var(--split)*100%) 14px minmax(0,1fr);padding:0 18px 16px}
+header{grid-column:1/-1;display:flex;align-items:center;gap:22px}
+header strong{font-size:21px;font-weight:700}
+.sel{border:0;border-bottom:2px solid var(--metal2);background:none;padding:6px 2px}
+#status{margin-left:auto;color:var(--soft)}
+#runbox{filter:drop-shadow(0 3px 0 #87918d)}
+#run{height:46px;border:0;border-radius:5px 0 0 5px;background:var(--key);font-weight:700;font-size:17px;box-shadow:inset 0 1px #ffe58c}
+#run:active{transform:translateY(2px)}
+#run[data-state=busy]{background:#fdf3c8;box-shadow:none}
+#more{width:38px;border:0;border-left:1px solid #b18d0d;border-radius:0 5px 5px 0;background:var(--key);display:grid;place-items:center}
+#menu{top:54px;left:0;background:var(--light);border:1px solid var(--soft);border-radius:5px}
+#menu button:hover{background:#fff}#menu p{border-top:1px solid var(--metal2);color:var(--soft)}
+.well{background:#f4f6f3;border-radius:5px;box-shadow:inset 0 2px 3px #0003;overflow:hidden;display:flex;flex-direction:column}
+.tabs{display:flex;gap:18px;padding:9px 16px;font-weight:600}.tabs span+span{font-weight:400;color:var(--soft)}
+#ed{flex:1;color:#1c2826}
+#gut{color:#7e8a86}
+#code .k{color:#22549a;font-weight:500}#code .f{color:#0c6470}#code .s{color:#8a4b08}#code .n{color:#7a2a66}#code .p{color:#54605d}#code .c{color:#6b7774}
+#split{display:grid;place-items:center}#split::after{content:"";width:4px;height:44px;border-radius:2px;background:#8c9793}
+#right{display:grid;grid-template-rows:minmax(0,1fr) calc(230px - var(--open)*46px);gap:12px}
+#bezel{background:#27302e;border-radius:9px;padding:13px 0 13px 13px;display:grid;grid-template-columns:minmax(0,1fr) 104px;box-shadow:inset 0 2px 0 #0006,0 1px 0 var(--light)}
+#panel{position:relative;background:var(--glass);border-radius:14px/18px;overflow:hidden}
+#off{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#8fa9c2;opacity:calc(1 - var(--open)*2);pointer-events:none;line-height:1.6}
+#off b{color:#dce9f5;font-size:20px;font-weight:600}
+#keys{display:flex;flex-direction:column;justify-content:space-evenly;padding:0 12px}
+#keys button{height:52px;border:0;border-radius:4px;background:#d3d9d5;box-shadow:0 3px 0 #79837f;font-weight:600;line-height:1.15}
+#keys button:active{transform:translateY(2px);box-shadow:0 1px 0 #79837f}
+#keys span{display:block;font-weight:400;color:var(--soft);font-size:13px}
+#keys [aria-pressed=true]{background:var(--blue);color:#fff}
+.morphing #panel{visibility:hidden}
+#ghost{background:var(--key);border-radius:10px}
+#pins{padding:0 8px}
+#uno .pcb{fill:#22549a}#uno .metal{fill:#dfe4e1}#uno .jack,#uno .chip,#uno .hdr{fill:#17211f}#uno .hole{fill:var(--metal)}
+#uno text{fill:#dbe6f3}#uno .use{fill:var(--ink)}#uno .lead{stroke:var(--ink)}#uno .led{fill:#0f3468}#uno .led.on{fill:#ffd94a}
+#uno .pin rect{fill:#55615e}#uno .used rect{fill:var(--key)}
+footer{grid-column:1/-1;margin-top:12px;padding:10px 16px;display:grid;grid-template-rows:auto minmax(0,1fr);gap:6px}
+footer div{display:flex;gap:22px;align-items:center}footer b{font-weight:600}
+footer select,footer button{border:1px solid var(--metal2);background:none;border-radius:4px;padding:3px 9px}
+#count{margin-left:auto}#count,#bad{color:var(--soft);font-variant-numeric:tabular-nums}
+#raw{color:#22302d}
+</style></head><body>
+<div id="app">
+<header><strong>BenchIDE</strong>
+<div id="runbox"><button id="run"><span id="runlabel">Run</span></button><button id="more" aria-label="Run options" aria-expanded="false"><svg width="12" height="8"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+<div id="menu" hidden><button data-mode="verify">Verify only</button><button data-mode="upload">Upload only</button><p>After upload, opens Radar</p></div></div>
+<select class="sel" aria-label="Board"><option>Arduino Uno</option><option>ESP32</option></select><select class="sel" aria-label="Port"><option>COM3</option><option>COM5</option></select>
+<span id="status" role="status"></span></header>
+<div class="well"><div class="tabs"><span>radar.ino</span><span>notes.md</span></div><div id="ed"></div></div>
+<div id="split"></div>
+<div id="right"><div id="bezel"><div id="panel"><canvas id="cv" role="img" aria-label="Radar display"></canvas><p id="off"><b>No signal</b>Press Run to upload<br>and see live readings here</p></div>
+<div id="keys"><button id="hold" aria-pressed="false">Hold<span>Freeze</span></button><button id="range">Range<span>40 cm</span></button><button id="close">Close<span>Panel</span></button></div></div>
+<div id="pins"></div></div>
+<footer class="well"><div><b>Serial</b><select aria-label="Baud rate"><option>9600 baud</option><option>115200 baud</option></select><button id="clear">Clear</button><span id="count">0 readings</span><span id="bad">0 bad</span></div><pre id="raw"></pre></footer>
+</div>
+<script src="core.js"></script>
+<script>
+/* P7 phosphor, the coating on real radar tubes: a blue-white flash that decays through yellow. */
+start({ split: .5, draw(T, now) {
+  const { g, w, h } = fit($('#cv')), open = clamp(App.openSpring.x, 0, 1);
+  if (open < .03) return;
+  const p = polar(w, h - 8, 36), s = snapshot(T), k = p.R / App.range;
+  g.globalAlpha = open; g.lineWidth = 1; g.font = '500 13px Archivo'; g.textAlign = 'center';
+  g.strokeStyle = '#35587a'; g.fillStyle = '#9db8d1';
+  for (let i = 1; i <= 4; i++) { p.arc(g, p.R * i / 4); g.stroke(); g.fillText(App.range * i / 4, p.cx + p.R * i / 4, p.cy + 17); }
+  for (let a = 0; a <= 180; a += 30) { g.beginPath(); g.moveTo(p.cx, p.cy); g.lineTo(...p.at(a, p.R)); g.stroke(); const [x, y] = p.at(a, p.R + 14); if (a % 180 && (h > 380 || a % 60)) g.fillText(a + '°', x, y + 3); }
+  if (s.head) {
+    for (let i = 0; i < 46; i++) { const a = s.angle - s.dir * i; if (a < 15 || a > 165) continue;
+      p.wedge(g, p.R, a, a - s.dir * 1.3); g.fillStyle = i < 4 ? `rgba(196,226,255,${.6 - i * .09})` : `rgba(226,205,92,${.2 * (1 - i / 46) ** 1.6})`; g.fill(); }
+    for (const q of s.hits) { if (q.d > App.range) continue;
+      const [x, y] = p.at(q.a, q.d * k), fade = Math.exp(-q.age / 2.4), bloom = Math.exp(-q.age / .16);
+      g.fillStyle = `rgba(255,${Math.round(214 + 30 * bloom)},${Math.round(96 + 159 * bloom)},${fade})`; g.beginPath(); g.arc(x, y, 3 + 6 * bloom, 0, 7); g.fill();
+      if (bloom > .05) { g.fillStyle = `rgba(160,205,255,${.3 * bloom})`; g.beginPath(); g.arc(x, y, 8 + 14 * (1 - bloom), 0, 7); g.fill(); } }
+    const near = s.hits.filter(q => q.age < 5).reduce((m, q) => q.d < m.d ? q : m, { d: 999 });
+    g.textAlign = 'left'; const put = (x, name, v) => { g.fillStyle = '#9db8d1'; g.font = '400 13px Archivo'; g.fillText(name, x, 26); g.fillStyle = '#eef5fc'; g.font = '600 21px Archivo'; g.fillText(v, x, 49); };
+    put(18, 'Angle', s.head.a + '°'); put(98, 'Distance', s.head.d + ' cm'); if (near.d < 999 && w > 460) { g.textAlign = 'right'; put(w - 18, 'Nearest', `${near.d} cm at ${near.a}°`); }
+  }
+  g.globalAlpha = 1;
+} });
+</script></body></html>
