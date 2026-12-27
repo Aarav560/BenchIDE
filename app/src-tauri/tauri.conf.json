@@ -19,7 +19,8 @@
         "minHeight": 480,
         "decorations": false,
         "shadow": true,
-        "backgroundColor": "#000000"
+        "backgroundColor": "#000000",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --site-per-process"
       }
     ],
     "security": {

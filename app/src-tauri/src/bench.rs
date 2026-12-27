@@ -160,6 +160,8 @@ pub struct Uploaded {
     pub written: Option<usize>,
     pub repaired: usize,
     pub seconds: f32,
+    /// The serial speed from now on.
+    pub baud: u32,
     /// Nothing was really uploaded: the simulator plays a recording.
     pub simulated: bool,
 }
@@ -802,6 +804,7 @@ impl Bench {
             written,
             repaired,
             seconds,
+            baud,
             simulated: false,
         })
     }
@@ -894,6 +897,7 @@ async fn pretend(session: &Session, on_step: impl Fn(Step)) -> Result<Uploaded, 
         written: None,
         repaired: 0,
         seconds: 0.0,
+        baud: session.baud(),
         simulated: true,
     })
 }

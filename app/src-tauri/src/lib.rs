@@ -352,7 +352,10 @@ async fn pop_out(app: tauri::AppHandle, query: String, title: String) -> Result<
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let label = format!("view-{}", COUNT.fetch_add(1, Ordering::Relaxed));
     let url = tauri::WebviewUrl::App(format!("index.html?{query}").into());
+    // Windows wants the same arguments for every window of a program.
+    let main = &app.config().app.windows[0];
     tauri::WebviewWindowBuilder::new(&app, label, url)
+        .additional_browser_args(main.additional_browser_args.as_deref().unwrap_or_default())
         .title(title)
         .inner_size(560.0, 560.0)
         .min_inner_size(280.0, 220.0)
