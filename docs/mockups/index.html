@@ -1,30 +1,221 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>BenchIDE looks</title>
-<meta name="claude:search" content="Three clickable visual directions for BenchIDE, a desktop code editor for microcontroller boards: Faceplate, Strip chart and Solder mask. Press Run in each to see the upload turn into a live radar.">
+<meta name="claude:search" content="A clickable mockup of BenchIDE, a black desktop code editor for microcontroller boards laid out like the Arc browser: a sidebar with boards as spaces, inset cards, split view and a command bar. Press Run to watch a dithered upload turn into a live dithered radar.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="base.css">
 <style>
-*{box-sizing:border-box;min-width:0}html,body{height:100%;margin:0}
-body{display:flex;flex-direction:column;background:#fff;color:#15181c;font:15px/1.35 "Segoe UI",system-ui,sans-serif}
-nav{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:6px 12px;border-bottom:1px solid #15181c}
-button,label{font:inherit;color:inherit;min-height:40px;padding:0 12px;border:0;background:none;cursor:pointer;display:flex;align-items:center;gap:7px;border-radius:4px}
-button:hover{background:#eceff1}[aria-pressed=true],[aria-pressed=true]:hover{background:#15181c;color:#fff}
-p{margin:0;flex:1 1 280px;padding:0 8px;color:#454c54}
-main{flex:1;overflow:auto;background:#fff}#size{position:relative;overflow:hidden}iframe{border:0;display:block;transform-origin:0 0}
-:focus-visible{outline:2px solid #15181c;outline-offset:2px}
-@media(max-width:700px){p{display:none}button,label{padding:0 8px}}
+@property --tint{syntax:"<color>";inherits:true;initial-value:#a9bcff}
+:root{color-scheme:dark;--ui:-apple-system,BlinkMacSystemFont,Inter,"Segoe UI",sans-serif;--mono:ui-monospace,"SF Mono","Geist Mono",Consolas,monospace;
+--tint:#a9bcff;--ink:#f2f2f3;--soft:#a0a0a6;--dim:#77777e;--card:#0d0d0e;--line:#ffffff17;--lift:#ffffff12;--sw:228px;
+--caret:var(--tint);--focus:var(--tint);--err:#ff6f61;--errink:#1c0503;--errband:#ff6f6120;--fill:transparent;--runw:0;--runx:0;
+--ease:cubic-bezier(.32,.72,0,1);transition:--tint .5s}
+body{background:#000;color:var(--ink);font-size:13.5px;-webkit-font-smoothing:antialiased;letter-spacing:-.006em}
+button{border:0;background:none;padding:0}svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--soft);transition:background .15s,color .15s}.ic:hover,.ic[aria-pressed=true]{background:var(--lift);color:var(--ink)}
+button:active>*{transform:scale(.96)}button>*{transition:transform .2s var(--ease)}
+
+#haze{position:absolute;left:0;bottom:0;z-index:-1;pointer-events:none;image-rendering:pixelated}
+#side{position:fixed;inset:0 auto 0 0;width:var(--sw);padding:10px 8px 8px 10px;display:flex;flex-direction:column;gap:8px;transform:translateX(calc((var(--side) - 1)*var(--sw)));z-index:5}
+#win{display:flex;align-items:center;gap:7px;padding:0 0 2px 4px}#win i{width:11px;height:11px;border-radius:50%;background:#ffffff2b}#win .ic:first-of-type{margin-left:6px}#win .ic:last-child{margin-left:auto}
+#addr{display:flex;align-items:center;gap:8px;height:36px;padding:0 11px;border-radius:10px;background:var(--lift);text-align:left;transition:background .15s}#addr:hover{background:#ffffff1d}
+#addr b{font-weight:500}#addr span{margin-left:auto;color:var(--soft)}
+#lamp{width:7px;height:7px;border-radius:50%;background:var(--tint)}.off #lamp{background:none;box-shadow:inset 0 0 0 1.5px var(--dim)}
+#runbox{height:40px}
+#run{flex:1;width:auto;height:40px;border-radius:10px 0 0 10px;background:var(--ink);color:#000;font-weight:600;font-size:14px;transition:background .3s,color .3s}
+#more{width:36px;border-radius:0 10px 10px 0;background:var(--ink);color:#000;border-left:1px solid #0003;display:grid;place-items:center;transition:background .3s,color .3s}
+#runbox:has([data-state=busy]) :is(#run,#more){background:#1c1c1f;color:var(--ink)}
+#run::before{display:none}#runfill{position:absolute;left:0;top:0;width:auto;height:auto;image-rendering:pixelated}#runlabel{text-shadow:none}
+#run[data-state=busy] #runlabel{background:#1c1c1f;border-radius:6px;padding:3px 9px}
+.pop{background:#1b1b1d;border-radius:12px;box-shadow:0 0 0 1px #ffffff1a,0 18px 50px #000c;transform-origin:50% 0;animation:pop .26s var(--ease)}@keyframes pop{from{opacity:0;transform:scale(.95)}}
+#menu{top:46px;left:0;right:0;min-width:0;padding:5px}#menu button{border-radius:8px}#menu button:hover{background:var(--lift)}#menu p{color:var(--soft);border-top:1px solid var(--line);margin-top:5px}
+#status{color:var(--soft);font-size:13px;line-height:18px;min-height:36px;padding:0 4px}
+#tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+#tiles button{height:46px;border-radius:10px;background:var(--lift);display:grid;place-items:center;color:var(--soft);transition:background .15s,color .15s,box-shadow .2s}#tiles button:hover{background:#ffffff1d}
+#tiles [aria-pressed=true]{color:var(--ink);background:#ffffff22;box-shadow:inset 0 0 0 1px #ffffff2e}
+#space{flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+#space h2{font-size:13px;font-weight:500;color:var(--soft);padding:8px 8px 6px}
+.tab{display:flex;align-items:center;gap:10px;height:36px;padding:0 6px 0 9px;border-radius:10px;width:100%;text-align:left;color:var(--soft);transition:background .15s,color .15s}
+.tab:hover{background:var(--lift)}.tab.on{background:#ffffff1f;color:var(--ink);box-shadow:0 1px 3px #0008}.tab .ic{margin-left:auto;width:24px;height:24px}.tab>button:first-child{display:flex;align-items:center;gap:10px;flex:1;height:100%}
+#space hr{width:calc(100% - 16px);height:1px;border:0;background:var(--line);margin:7px 8px}
+#dock{background:#000c;border-radius:11px;padding:3px;display:flex;align-items:center;justify-content:space-between}#dock div{display:flex;gap:2px}
+#dock [data-space]{width:30px;height:30px;display:grid;place-items:center}#dock [data-space]::before{content:"";width:8px;height:8px;border-radius:8px;background:#fff4;transition:width .35s var(--ease),background .3s}#dock [aria-pressed=true]::before{width:18px;background:var(--tint)}
+
+#stage{position:absolute;top:8px;right:8px;bottom:8px;left:calc(8px + var(--side)*(var(--sw) - 8px))}
+.card{position:absolute;top:0;bottom:0;border-radius:11px;background:var(--card);box-shadow:0 0 0 1px var(--line);overflow:hidden}
+#edcard{left:0;right:calc(var(--open)*(1 - var(--split))*100%)}
+#panel{right:0;width:calc((1 - var(--split))*100% - 8px);transform:translateX(calc((1 - var(--open))*(100% + 20px)))}
+#split{position:absolute;top:0;bottom:0;width:16px;left:calc(var(--split)*100% - 4px);z-index:3;opacity:var(--open)}#split::after{content:"";position:absolute;left:6px;top:calc(50% - 18px);width:4px;height:36px;border-radius:4px;background:#fff0;transition:background .2s}#split:hover::after,#split:focus-visible::after{background:#fff6}
+#panel{transition:opacity .2s}.morphing #panel{opacity:0;transition:none}
+#ghost{background:var(--card);border-radius:11px;box-shadow:0 0 0 1px #ffffff40,0 20px 60px #000a;overflow:hidden}#ghost canvas{image-rendering:pixelated;display:block}
+#ed{height:100%;padding-top:16px;scrollbar-width:thin;scrollbar-color:#ffffff2b transparent}
+#gut{color:#66666d}#code{color:#d5d5d9}#code .k{color:#fff;font-weight:500}#code .f{color:#fff}#code .p{color:var(--soft)}#code :is(.s,.n){color:var(--tint)}#code .c{color:var(--dim)}
+#src::selection{background:#ffffff33}#err{border-radius:7px}
+
+.head{position:absolute;left:0;right:0;top:0;display:flex;align-items:flex-start;padding:14px 12px 0 18px;z-index:2;pointer-events:none}.head>*{pointer-events:auto}
+#read{font-size:44px;line-height:46px;font-weight:600;letter-spacing:-.035em;font-variant-numeric:tabular-nums}#read small{font-size:20px;font-weight:500;letter-spacing:-.01em;color:var(--soft);margin-left:5px}
+#where{color:var(--soft);font-size:14px;margin-top:3px;font-variant-numeric:tabular-nums}
+.keys{margin-left:auto;display:flex;gap:4px}.key{height:30px;padding:0 11px;border-radius:8px;background:var(--lift);color:var(--ink);transition:background .15s,color .15s}.key:hover{background:#ffffff20}.key[aria-pressed=true]{background:var(--ink);color:#000}
+.view{position:absolute;inset:0;opacity:0;visibility:hidden;transform:scale(.985);transition:opacity .25s,transform .35s var(--ease),visibility 0s .25s}
+[data-view=radar] .radar,[data-view=serial] .serial,[data-view=pins] .pinv{opacity:1;visibility:visible;transform:none;transition-delay:0s}
+#scope{position:absolute;inset:84px 8px 34%}#scope canvas,#tape canvas{position:absolute;inset:0}#field,#wave{image-rendering:pixelated;width:auto;height:auto}
+#tape{position:absolute;left:18px;right:18px;bottom:38px;height:calc(34% - 78px);cursor:ew-resize;touch-action:none}
+.foot{position:absolute;left:18px;right:18px;bottom:11px;display:flex;justify-content:space-between;color:var(--dim);font-size:13px}
+.title{font-size:20px;font-weight:600;letter-spacing:-.02em;line-height:30px}
+#raw{position:absolute;inset:62px 18px 44px;height:auto;color:#d5d5d9;line-height:21px}
+#pins{position:absolute;inset:60px 14px 20px}
+#uno .pcb{fill:#161618;stroke:#ffffff3d;stroke-width:2}#uno :is(.metal,.jack){fill:#2a2a2e;stroke:#ffffff30;stroke-width:2}#uno .hdr{fill:#050506}#uno .chip{fill:#050506;stroke:#ffffff24;stroke-width:2}#uno .hole{fill:#0d0d0e;stroke:#ffffff3d;stroke-width:2}
+#uno text{fill:#a0a0a6}#uno .big{fill:#fff}#uno .use{fill:#fff}#uno .lead{stroke:var(--tint)}#uno .pin rect{fill:#3a3a40}#uno .used rect{fill:var(--tint)}#uno .used text{fill:#fff}#uno .led{fill:#3a3a40}#uno .led.on{fill:var(--tint)}
+
+#cmd{position:fixed;left:50%;top:18%;width:min(560px,calc(100vw - 32px));margin-left:calc(min(560px,100vw - 32px)/-2);z-index:40;padding:7px;border-radius:15px}
+#q{width:100%;height:46px;border:0;outline:0;background:none;color:var(--ink);font:400 18px var(--ui);padding:0 12px}#q::placeholder{color:var(--dim)}
+#list{border-top:1px solid var(--line);padding-top:6px;max-height:44vh;overflow:auto}#list button{display:flex;align-items:center;gap:12px;width:100%;height:42px;padding:0 12px;border-radius:9px;font-size:14.5px}#list [aria-selected=true]{background:#ffffff1a}#list kbd{margin-left:auto;font:13px var(--ui);color:var(--soft)}#list p{padding:12px;color:var(--soft)}
+@media(max-width:760px){#stage{left:8px;top:54px}#side{width:min(280px,82vw);--sw:min(280px,82vw);background:#000;box-shadow:1px 0 0 var(--line)}#edcard{right:0;bottom:calc(var(--open)*56%)}#panel{left:0;right:0;width:auto;top:calc(44% + 8px);transform:translateY(calc((1 - var(--open))*(100% + 20px)))}#split{display:none}#scope{inset:62px 8px 92px}#tape{height:44px}#read{font-size:32px;line-height:34px}#top{display:flex!important}}
+#top{display:none;position:fixed;left:12px;right:12px;top:8px;height:40px;align-items:center;gap:8px;z-index:4}#top .ic{width:44px;height:40px}#top .key{margin-left:auto;height:36px;background:var(--ink);color:#000;font-weight:600;padding:0 20px}
 </style></head><body>
-<nav><button data-v="faceplate">Faceplate</button><button data-v="strip-chart">Strip chart</button><button data-v="solder-mask">Solder mask</button>
-<p id="about"></p><button data-do="run">Press Run</button><button data-do="error">Show an error</button><button data-do="reset">Reset</button><label><input type="checkbox" id="calm">Reduce motion</label></nav>
-<main><div id="size"><iframe id="f" title="Mockup"></iframe></div></main>
+<div id="top"><button class="ic" data-do="side" aria-label="Sidebar"></button><span>radar.ino</span><button class="key" data-do="run">Run</button></div>
+<div id="side"><canvas id="haze" aria-hidden="true"></canvas>
+ <div id="win"><i></i><i></i><i></i><button class="ic" data-do="side" aria-label="Hide sidebar" title="Hide sidebar (Ctrl+S)"></button><button class="ic" data-do="restart" aria-label="Restart the board" title="Restart the board"></button></div>
+ <button id="addr"><i id="lamp"></i><b id="bname">Arduino Uno</b><span id="bport">COM3</span></button>
+ <div id="runbox"><button id="run"><canvas id="runfill"></canvas><span id="runlabel">Run</span></button><button id="more" aria-label="Run options" aria-expanded="false"><svg width="11" height="7"><path d="M1 1l4.5 4.5L10 1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+ <div id="menu" class="pop" hidden><button data-mode="verify">Verify only</button><button data-mode="upload">Upload only</button><p>After upload, opens Radar</p></div></div>
+ <p id="status" role="status"></p>
+ <div id="tiles"><button data-view="radar" title="Radar" aria-label="Radar"></button><button data-view="serial" title="Serial" aria-label="Serial"></button><button data-view="pins" title="Pins" aria-label="Pins"></button></div>
+ <div id="space"><h2 id="sname">Radar project</h2><div class="tab on"><button id="file"></button></div><hr><button class="tab" data-do="cmd" id="newtab"></button><div id="opened"></div></div>
+ <div id="dock"><button class="ic" data-do="error" aria-label="Show an error" title="Show an error"></button><div><button data-space="0" aria-label="Arduino Uno space" aria-pressed="true"></button><button data-space="1" aria-label="ESP32 space" aria-pressed="false"></button></div><button class="ic" data-do="cmd" aria-label="Commands" title="Commands (Ctrl+K)"></button></div>
+</div>
+<div id="stage">
+ <div class="card" id="edcard"><div id="ed"></div></div><div id="split"></div>
+ <div class="card" id="panel" data-view="radar">
+  <div class="view radar"><div class="head"><div><div id="read"></div><div id="where"></div></div><div class="keys"><button class="key" id="hold" aria-pressed="false">Hold</button><button class="key" id="range"><span>40 cm</span></button><button class="ic" data-do="close" id="close" aria-label="Close panel"></button></div></div>
+   <div id="scope"><canvas id="field"></canvas><canvas id="cv" role="img" aria-label="Radar plot"></canvas></div>
+   <div id="tape" role="img" aria-label="Distance over the last 12 seconds. Drag to rewind."><canvas id="wave"></canvas><canvas id="mark"></canvas></div><div class="foot"><span>12 s ago</span><span>Taller is closer. Drag to rewind.</span><span>Now</span></div></div>
+  <div class="view serial"><div class="head"><span class="title">Serial</span><div class="keys"><button class="key" id="clear">Clear</button><button class="ic" data-do="close" aria-label="Close panel"></button></div></div><pre id="raw"></pre><div class="foot"><span>9600 baud, from the sketch</span><span><span id="count">0 readings</span>, <span id="bad">0 bad</span></span></div></div>
+  <div class="view pinv"><div class="head"><span class="title">Pins</span><div class="keys"><button class="ic" data-do="close" aria-label="Close panel"></button></div></div><div id="pins"></div></div>
+ </div>
+</div>
+<div id="cmd" class="pop" hidden role="dialog" aria-label="Commands"><input id="q" placeholder="Run, open a tool, switch board" autocomplete="off" aria-label="Search commands"><div id="list" role="listbox"></div></div>
+<script src="core.js"></script>
 <script>
 {
-const ABOUT = { 'faceplate': 'The front of a bench instrument. The display is always there; its keys sit beside it.', 'strip-chart': 'Ink on chart paper. Builds and readings share one time line; drag it to rewind the radar.', 'solder-mask': 'The app is a circuit board. Copper joins each line of code to its pin and carries the upload.' };
-const f = document.getElementById('f'), main = document.querySelector('main'), calm = document.getElementById('calm');
-const send = bench => f.contentWindow.postMessage({ bench }, '*');
-function size() { const w = main.clientWidth, h = main.clientHeight, W = Math.max(1200, w), z = Math.max(w / W, .5), H = Math.max(720, Math.floor(h / z)); f.style.cssText = `width:${W}px;height:${H}px;transform:scale(${z})`; document.getElementById('size').style.cssText = `width:${W * z}px;height:${H * z}px`; }
-function show() { const v = ABOUT[location.hash.slice(1)] ? location.hash.slice(1) : 'faceplate'; f.src = v + '.html'; f.title = v.replace('-', ' ') + ' mockup'; document.getElementById('about').textContent = ABOUT[v]; document.querySelectorAll('[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); }
-document.querySelector('nav').onclick = e => { const b = e.target.closest('button'); if (b?.dataset.v) location.hash = b.dataset.v; if (b?.dataset.do) send(b.dataset.do); };
-calm.checked = matchMedia('(prefers-reduced-motion: reduce)').matches; calm.onchange = () => send({ reduced: calm.checked }); f.onload = () => send({ reduced: calm.checked });
-addEventListener('hashchange', show); addEventListener('resize', size); size(); show();
+/* ---------- icons */
+const I = { side: '<rect x="2" y="3" width="14" height="12" rx="2.5"/><path d="M7 3v12"/>', restart: '<path d="M14.5 9A5.5 5.5 0 1 1 12.6 4.8M14.6 2.6v3.2h-3.2"/>', close: '<path d="M5 5l8 8M13 5l-8 8"/>', cmd: '<path d="M9 3.5v11M3.500 9h11"/>',
+  radar: '<path d="M2 13a7 7 0 0 1 14 0M5.500 13a3.500 3.500 0 0 1 7 0M9 13l4-6"/>', serial: '<rect x="2" y="3" width="14" height="12" rx="2.5"/><path d="M5.500 7l2 2-2 2M9.500 11h3"/>', pins: '<rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M7 5V2.500M11 5V2.500M7 15.500V13M11 15.500V13M5 7H2.500M5 11H2.500M15.500 7H13M15.500 11H13"/>',
+  file: '<path d="M4 2.500h6l4 4v9H4zM10 2.500v4h4"/>', error: '<path d="M9 2.500l7 12.500H2zM9 7.500v3.500M9 13v.1"/>', run: '<path d="M5.500 3.500l8.500 5.500-8.500 5.500z"/>', check: '<path d="M3.500 9.500l3.500 3.500 7.500-8"/>', board: '<rect x="2.500" y="4" width="13" height="10" rx="2"/><path d="M6 7.500h3M6 10.500h6"/>' };
+const ic = n => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true">${I[n]}</svg>`;
+document.querySelectorAll('.ic[data-do]').forEach(b => b.innerHTML = ic(b.dataset.do));
+document.querySelectorAll('#tiles button').forEach(b => b.innerHTML = ic(b.dataset.view));
+$('#newtab').innerHTML = ic('cmd') + 'New tab';
+
+/* ---------- ordered dithering: a level from 0 to 1 becomes a density of tinted pixels, 1 to 2 mixes in white */
+const BAYER = (() => { let m = [0]; for (let n = 1; n < 8; n *= 2) { const next = []; for (let y = 0; y < n * 2; y++) for (let x = 0; x < n * 2; x++) next.push(4 * m[(y % n) * n + x % n] + [0, 2, 3, 1][(y >= n) * 2 + (x >= n)]); m = next; } return m.map(v => (v + .5) / 64); })();
+const surfaces = new Map();
+function dither(cv, w, h, cell, level, rgb) {
+  const W = Math.max(1, Math.ceil(w / cell)), H = Math.max(1, Math.ceil(h / cell));
+  let s = surfaces.get(cv);
+  if (!s || s.W !== W || s.H !== H) { cv.width = W; cv.height = H; cv.style.width = W * cell + 'px'; cv.style.height = H * cell + 'px'; const g = cv.getContext('2d'), img = g.createImageData(W, H); surfaces.set(cv, s = { W, H, g, img, px: new Uint32Array(img.data.buffer) }); }
+  const on = (255 << 24 | rgb[2] << 16 | rgb[1] << 8 | rgb[0]) >>> 0, white = 0xffffffff;
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) { const v = level(x, y, i, W, H), b = BAYER[(y & 7) * 8 + (x & 7)]; s.px[i] = v > 1 ? (v - 1 > b ? white : on) : v > b ? on : 0; }
+  s.g.putImageData(s.img, 0, 0);
+}
+
+/* ---------- spaces: one per board */
+const WEATHER = `void setup() {\n  Serial.begin(115200);\n}\n\nvoid loop() {\n  float volts = analogRead(34) * 3.3 / 4095;\n  Serial.print("temp:");\n  Serial.println((volts - 0.5) * 100);\n  delay(500);\n}\n`;
+const SPACES = [{ name: 'Radar project', board: 'Arduino Uno', port: 'COM3', file: 'radar.ino', text: SKETCH, rgb: [169, 188, 255], on: true }, { name: 'Weather project', board: 'ESP32', port: 'Not connected', file: 'weather.ino', text: WEATHER, rgb: [255, 190, 150], on: false }];
+let at = 0, sp = SPACES[0];
+const haze = () => { const w = 228, h = Math.min(300, innerHeight * .4); dither($('#haze'), w, h, 2, (x, y, i, W, H) => .62 * Math.max(0, 1 - Math.hypot((x / W - .5) * .7, 1 - y / H)) ** 2.2, sp.rgb.map(c => c * .42 | 0)); };
+function label() { $('#bname').textContent = sp.board; $('#bport').textContent = sp.port; $('#sname').textContent = sp.name; $('#file').innerHTML = ic('file') + sp.file; $('#top span').textContent = sp.file; document.body.classList.toggle('off', !sp.on); cssVar('--tint')(`rgb(${sp.rgb})`); document.querySelectorAll('[data-space]').forEach((b, i) => b.setAttribute('aria-pressed', i === at)); }
+function goSpace(n) {
+  if (n === at || App.busy) return;
+  const way = Math.sign(n - at); sp.text = $('#src').value; at = n; sp = SPACES[n]; showError(null); $('#src').value = sp.text; App.built = false; App.live = false; renderCode(); label(); haze(); App.openSpring.to(0); tabs();
+  if (!App.reduced) for (const el of [$('#space'), $('#ed')]) el.animate([{ transform: `translateX(${way * 36}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.32,.72,0,1)' });
+  status(sp.on ? 'Ready. Arduino Uno on COM3.' : 'Plug in the ESP32 to run. You can still verify.');
+}
+
+/* ---------- tools open beside the editor, as a split view */
+const NAMES_ = { radar: 'Radar', serial: 'Serial', pins: 'Pins' }, panel = $('#panel');
+const shown = v => App.openSpring?.target === 1 && panel.dataset.view === v;
+function tabs() { const v = panel.dataset.view, open = App.openSpring?.target === 1; $('#opened').innerHTML = open ? `<div class="tab on"><button>${ic(v)}${NAMES_[v]}</button><button class="ic" data-do="close" aria-label="Close ${NAMES_[v]}">${ic('close')}</button></div>` : ''; document.querySelectorAll('#tiles button').forEach(b => b.setAttribute('aria-pressed', shown(b.dataset.view))); }
+function view(v, toggle) { if (!sp.on) { status(`${NAMES_[v]} needs a connected board. Plug in the ESP32.`); return; } if (toggle && shown(v)) App.openSpring.to(0); else { panel.dataset.view = v; App.openSpring.to(1); } tabs(); }
+const coreMorph = morph, coreRun = run;
+morph = async () => { const closed = App.openSpring.target === 0; panel.dataset.view = 'radar'; await coreMorph(); tabs(); if (closed) $('#ghost').hidden = true; };
+run = async mode => { if (!sp.on && mode !== 'verify') { status('Nothing uploaded. The ESP32 is not connected; plug it in and press Run.'); return; } if (innerWidth < 760) side.to(0); return coreRun(mode); };
+const side = new Spring(innerWidth < 760 ? 0 : 1, cssVar('--side'), 260, 32);
+
+/* ---------- actions and the command bar */
+const DO = { run: () => run(), side: () => side.to(1 - side.target), close: () => { App.openSpring.to(0); tabs(); }, cmd: () => bar(true), error: () => { if (at) goSpace(0); command('error'); }, restart: () => { if (sp.on && App.live) { raw = ''; partial = ''; angle = 15; dir = 1; status('Board restarted.'); } } };
+const CMDS = [['Run', 'run', DO.run, 'Ctrl+Enter'], ['Verify only', 'check', () => run('verify')], ['Open Radar', 'radar', () => view('radar')], ['Open Serial', 'serial', () => view('serial')], ['Open Pins', 'pins', () => view('pins')], ['Switch to Arduino Uno', 'board', () => goSpace(0)], ['Switch to ESP32', 'board', () => goSpace(1)], ['Toggle sidebar', 'side', DO.side, 'Ctrl+S'], ['Show an error', 'error', DO.error], ['Restart the board', 'restart', DO.restart]];
+let hits = [], pick = 0;
+function drawList() { const q = $('#q').value.toLowerCase(); hits = CMDS.filter(c => c[0].toLowerCase().includes(q)); pick = clamp(pick, 0, Math.max(0, hits.length - 1)); $('#list').innerHTML = hits.map((c, i) => `<button role="option" data-i="${i}" aria-selected="${i === pick}">${ic(c[1])}${c[0]}${c[3] ? `<kbd>${c[3]}</kbd>` : ''}</button>`).join('') || '<p>No command matches. Try “run” or “radar”.</p>'; }
+function bar(open) { $('#cmd').hidden = !open; if (open) { $('#q').value = ''; pick = 0; drawList(); $('#q').focus(); } else $('#src').focus({ preventScroll: true }); }
+const choose = i => { const c = hits[i]; if (c) { bar(false); c[2](); } };
+$('#q').oninput = () => { pick = 0; drawList(); };
+$('#q').onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); pick = (pick + d + hits.length) % (hits.length || 1); drawList(); } if (e.key === 'Enter' && !e.ctrlKey) choose(pick); if (e.key === 'Escape') bar(false); };
+$('#list').onclick = e => { const b = e.target.closest('button'); if (b) choose(+b.dataset.i); };
+$('#addr').onclick = DO.cmd;
+document.addEventListener('click', e => { const b = e.target.closest('[data-do],[data-space],#tiles [data-view]'); if (!b || b.id === 'close') return; if (b.dataset.do) DO[b.dataset.do](); else if (b.dataset.space) goSpace(+b.dataset.space); else view(b.dataset.view, true); });
+document.addEventListener('pointerdown', e => { if (!$('#cmd').hidden && !e.target.closest('#cmd')) bar(false); });
+addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey)) return; const k = e.key.toLowerCase(); if (k === 'k') { e.preventDefault(); bar($('#cmd').hidden); } if (k === 's') { e.preventDefault(); DO.side(); } });
+
+/* ---------- radar: what the sensor can see is lit, an echo is solid, behind it is dark */
+const N = 151, D = new Float32Array(N).fill(0), G = new Float32Array(N);   // eased distance and freshness for each degree from 15 to 165
+let geo = null, last = 0, near = 0, shownAt = 0;
+function measure(w, h) {
+  const CELL = 2, pad = 18, R = Math.min(w / 2 - pad, h - 44), cx = w / 2, cy = h - 24, W = Math.ceil(w / CELL), H = Math.ceil(h / CELL);
+  const rad = new Float32Array(W * H), ang = new Float32Array(W * H);
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) { const dx = (x + .5) * CELL - cx, dy = cy - (y + .5) * CELL; rad[i] = dy < 0 ? 9 : Math.hypot(dx, dy) / R; ang[i] = Math.atan2(dy, dx) * 180 / Math.PI - 15; }
+  return { w, h, CELL, R, cx, cy, rad, ang };
+}
+function radar(T, now, s) {
+  const box = $('#scope'), w = box.clientWidth, h = box.clientHeight; if (w < 40 || h < 60) return;
+  if (!geo || geo.w !== w || geo.h !== h) geo = measure(w, h);
+  const { rad, ang, R, cx, cy, CELL } = geo, dt = Math.min(60, now - last), ease = App.reduced ? 1 : 1 - Math.exp(-dt / 70), seen = new Map(s.hits.map(q => [q.a - 15, q]));
+  for (let i = 0; i < N; i++) { const q = seen.get(i), want = q ? q.d / App.range : 0; D[i] = Math.abs(want - D[i]) > .5 ? want : D[i] + (want - D[i]) * ease; G[i] = q ? Math.exp(-q.age / .75) : G[i] * (1 - ease); }
+  const head = s.angle - 15, fade = clamp(App.openSpring.x, 0, 1);
+  dither($('#field'), w, h, CELL, (x, y, i) => {
+    const r = rad[i], a = ang[i]; if (r > 1 || a < 0 || a > N - 1) return 0;
+    const j = a | 0, k = Math.min(N - 1, j + 1), f = a - j, d = Math.abs(D[j] - D[k]) > .12 ? D[f < .5 ? j : k] : D[j] + (D[k] - D[j]) * f; if (!d) return 0;
+    const g = (a - head) * s.dir > 0 && G[j] > .9 ? 0 : G[j] + (G[k] - G[j]) * f;
+    if (r < d) return (.07 + .1 * (1 - r) + g * (.2 + .42 * r)) * fade;
+    if (d >= 1) return 0;
+    const deep = (r - d) / .15; return deep > 1 ? 0 : deep < .2 ? 1.62 + .4 * g : (1.25 + .4 * g) * (1 - deep) ** 1.3;
+  }, sp.rgb);
+  const { g } = fit($('#cv')), pt = (deg, r) => [cx + Math.cos(deg * Math.PI / 180) * r, cy - Math.sin(deg * Math.PI / 180) * r];
+  g.lineWidth = 1; g.font = '500 13px Inter, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#a0a0a6';
+  for (let i = 1; i <= 4; i++) { g.strokeStyle = i === 4 ? '#ffffff4d' : '#ffffff24'; g.beginPath(); g.arc(cx, cy, R * i / 4, -Math.PI, 0); g.stroke(); g.fillText(App.range * i / 4, cx + R * i / 4, cy + 18); }
+  g.strokeStyle = '#ffffff4d'; g.beginPath(); g.moveTo(cx - R, cy + .5); g.lineTo(cx + R, cy + .5); g.stroke();
+  for (let a = 0; a <= 180; a += 5) { const b = a % 45 ? 4 : 9; g.beginPath(); g.moveTo(...pt(a, R)); g.lineTo(...pt(a, R + b)); g.stroke(); }
+  if (!s.head) return;
+  const [hx, hy] = pt(s.angle, R), beam = g.createLinearGradient(cx, cy, hx, hy); beam.addColorStop(0, '#fff0'); beam.addColorStop(1, '#fff'); g.strokeStyle = beam; g.lineWidth = 1.5; g.beginPath(); g.moveTo(cx, cy); g.lineTo(hx, hy); g.stroke();
+  let best = null; for (const q of s.hits) if (q.d <= App.range && (!best || q.d < best.d)) best = q;
+  if (best) { const run_ = s.hits.filter(q => Math.abs(q.a - best.a) < 14 && Math.abs(q.d - best.d) < 5), mid = run_.reduce((t, q) => t + q.a, 0) / run_.length; near += ((shownAt ? near : mid) === 0 ? mid : (mid - near) * ease); shownAt = 1; const [x, y] = pt(near, best.d / App.range * R - 9); g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 3.500, 0, 7); g.fill(); }
+  const text = best ? String(best.d) : 'Clear'; if ($('#read').dataset.v !== text) { $('#read').dataset.v = text; $('#read').innerHTML = best ? `${best.d}<small>cm</small>` : 'Clear'; }
+  $('#where').textContent = (best ? `Nearest, at ${Math.round(near)}°` : `Nothing within ${App.range} cm`) + (App.rewind ? `, ${((now - App.rewind) / 1000).toFixed(1)} s ago` : '');
+}
+
+/* ---------- the last twelve seconds, which can be dragged back */
+const SPAN = 12000, tape = $('#tape');
+function wave(now) {
+  const w = tape.clientWidth, h = tape.clientHeight, cell = 2, W = Math.ceil(w / cell), col = new Float32Array(W); let j = App.readings.length - 1;
+  for (let x = W - 1; x >= 0; x--) { const t = now - (1 - (x + 1) / W) * SPAN; while (j >= 0 && App.readings[j].t > t) j--; const r = App.readings[j]; col[x] = r && t - r.t < 200 ? (r.d > App.range ? .025 : 1 - .8 * r.d / App.range) : 0; }
+  dither($('#wave'), w, h, cell, (x, y, i, W, H) => { const up = 1 - y / H, v = col[x]; return up > v || !v ? 0 : v - up < 1.6 / H ? 2 : .05 + .6 * (up / v) ** 2.5; }, sp.rgb);
+  const { g } = fit($('#mark')); if (App.rewind) { const x = clamp((1 - (now - App.rewind) / SPAN) * w, 1, w - 1); g.fillStyle = '#fff'; g.fillRect(x - .75, 0, 1.5, h); g.beginPath(); g.arc(x, 4, 4, 0, 7); g.fill(); }
+}
+tape.onpointerdown = e => { if (!App.readings.length) return; tape.setPointerCapture(e.pointerId); const go = m => { App.rewind = performance.now() - (1 - clamp((m.clientX - tape.getBoundingClientRect().left) / tape.clientWidth, 0, 1)) * SPAN; }; go(e); tape.onpointermove = go; };
+tape.onpointerup = tape.onpointercancel = () => { tape.onpointermove = null; App.rewind = null; };
+
+/* ---------- progress: a dithered edge that fills the button */
+let edge = 0;
+function progress(dt) { const b = $('#run'), w = b.clientWidth; if (b.dataset.state !== 'busy') { if (edge) { edge = 0; dither($('#runfill'), w, 40, 2, () => 0, sp.rgb); } return; } edge += (App.progress - edge) * (1 - Math.exp(-dt / 90)); dither($('#runfill'), w, 40, 2, (x, y, i, W) => clamp((edge * (W + 40) - x) / 40, 0, 1) * .8, sp.rgb); }
+
+start({ split: .5, draw(T, now) {
+  const dt = Math.min(60, now - last); progress(dt);
+  if (App.openSpring.x > .02 && panel.dataset.view === 'radar') { radar(T, now, snapshot(T)); wave(now); }
+  const ghost = $('#ghost'); if (!ghost.hidden) { const thin = 1 - clamp(App.openSpring.x, 0, 1); dither(ghost.firstChild, ghost.clientWidth + 90, ghost.clientHeight + 90, 2, (x, y, i, W, H) => clamp(thin * 1.15 - .35 * Math.hypot(x / W - .5, y / H - .5), 0, 1), sp.rgb); }
+  last = now;
+}, onLayout() {} });
+App.openSpring.k = 190; App.openSpring.c = 27; $('#close').onclick = DO.close; $('#ghost').innerHTML = '<canvas></canvas>';
+$('#split').onpointerdown = e => { const el = e.currentTarget, box = $('#stage').getBoundingClientRect(); el.setPointerCapture(e.pointerId); el.onpointermove = m => App.splitSpring.to(clamp((m.clientX - box.left) / box.width, .3, .7)); };
+label(); haze(); tabs(); addEventListener('resize', haze);
 }
 </script></body></html>

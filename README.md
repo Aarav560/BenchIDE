@@ -15,6 +15,6 @@ The name is a placeholder. It is defined once, in `product.json`.
 | [docs/PARITY.md](docs/PARITY.md) | Arduino IDE features and where each stands |
 | [docs/HARDWARE.md](docs/HARDWARE.md) | The boards used for testing |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Speed measurements |
-| [docs/mockups/index.html](docs/mockups/index.html) | The three visual directions, clickable |
+| [docs/mockups/index.html](docs/mockups/index.html) | The chosen look, clickable |
 
 Licensed under [GPL-3.0](LICENSE).

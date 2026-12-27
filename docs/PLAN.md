@@ -140,7 +140,9 @@ The order in the brief stands. Two changes: the uploaders come before the UI bec
 
 ## 9. The three looks
 
-Open `docs/mockups/index.html`. All three run the same simulated board, so only the design differs. Upload timings in the mockups are invented.
+**Superseded:** the owner chose a fourth direction, see decision 8 in `DECISIONS.md`. The comparison below is kept for the record; its pages are `faceplate.html`, `strip-chart.html` and `solder-mask.html`.
+
+All three run the same simulated board, so only the design differs. Upload timings in the mockups are invented.
 
 | | Faceplate | Strip chart | Solder mask |
 |---|---|---|---|
