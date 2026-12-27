@@ -11,14 +11,16 @@ interface Chip {
   /** Pins of the second converter, which Wi-Fi uses. */
   adc2?: number[];
   highest: number;
+  /** Numbers below the highest that no pin has. */
+  missing?: number[];
 }
 const span = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 const AVR: Chip = { serial: [0, 1], pwm: [3, 5, 6, 9, 10, 11], highest: 19 };
 const CHIPS: Record<string, Chip> = {
   uno: AVR, nano: { ...AVR, highest: 21 },
   mega: { serial: [0, 1], pwm: [...span(2, 13), 44, 45, 46], highest: 69 },
-  esp32: { flash: span(6, 11), boot: [0, 2, 5, 12, 15], inputOnly: span(34, 39), serial: [3, 1], adc2: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27], highest: 39 },
-  esp32s3: { flash: span(26, 32), boot: [0, 3, 45, 46], usb: [19, 20], serial: [44, 43], adc2: span(11, 20), highest: 48 },
+  esp32: { flash: span(6, 11), boot: [0, 2, 5, 12, 15], inputOnly: span(34, 39), serial: [3, 1], adc2: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27], highest: 39, missing: [20, 24, ...span(28, 31)] },
+  esp32s3: { flash: span(26, 32), boot: [0, 3, 45, 46], usb: [19, 20], serial: [44, 43], adc2: span(11, 20), highest: 48, missing: span(22, 25) },
   esp32c3: { flash: span(12, 17), boot: [2, 8, 9], usb: [18, 19], serial: [20, 21], highest: 21 },
   esp32c6: { flash: span(24, 30), boot: [4, 5, 8, 9, 15], usb: [12, 13], serial: [17, 16], highest: 30 },
 };
@@ -57,15 +59,16 @@ export function pinsOf(source: string, fqbn?: string | null): Pin[] {
 
   const chip = chipOf(fqbn);
   const serial = usesSerial(code);
-  const wifi = /#include\s*<(WiFi|WiFiManager|esp_now|BluetoothSerial)\.h>/.test(code);
+  const wifi = /#include\s*<(WiFi|WiFiManager|esp_now|WebServer|HTTPClient)\.h>/.test(code);
   const servo = /#include\s*<Servo\.h>/.test(code);
   const result = [...used].map(([pin, use]): Pin => {
     const notes: string[] = [];
     const n = Number(pin.replace('A', ''));
     if (use.labels.size > 1) notes.push(`${[...use.labels].join(' and ')} share this pin`);
     if (chip && !pin.startsWith('A')) {
-      if (n > chip.highest) notes.push('This board has no such pin');
+      if (n > chip.highest || chip.missing?.includes(n)) notes.push('This board has no such pin');
       if (chip.flash?.includes(n)) notes.push('Connected to the flash chip. Using it stops the board');
+      if (chip === CHIPS.esp32s3 && n >= 33 && n <= 37 && /PSRAM=opi/.test(fqbn!)) notes.push('Connected to the memory chip, as set under “PSRAM”');
       if (chip.inputOnly?.includes(n) && use.out) notes.push('This pin can only be an input');
       if (chip.boot?.includes(n)) notes.push('Read while the board starts. What is wired to it can keep the board from starting');
       if (chip.usb?.includes(n)) notes.push('Used by the USB connection');

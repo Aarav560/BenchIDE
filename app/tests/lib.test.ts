@@ -68,6 +68,12 @@ test('pins: what the board cannot do', () => {
   expect(esp[25]).toMatch(/Wi-Fi/);
   expect(esp[45]).toMatch(/no such pin/);
   expect(notes('pinMode(9, INPUT);', 'esp32:esp32:esp32c3')[9]).toMatch(/starts/);
+  expect(notes('pinMode(24, INPUT);', 'esp32:esp32:esp32')[24]).toMatch(/no such pin/);
+  // Eight-line memory takes five more pins of an S3, and only then.
+  expect(notes('pinMode(35, INPUT);', 'esp32:esp32:esp32s3:PSRAM=opi')[35]).toMatch(/memory chip/);
+  expect(notes('pinMode(35, INPUT);', 'esp32:esp32:esp32s3')[35]).toBe('');
+  // Bluetooth leaves the converter alone. Wi-Fi does not.
+  expect(notes('#include <BluetoothSerial.h>\nint x = analogRead(25);', 'esp32:esp32:esp32')[25]).toBe('');
   // An unknown board gets no guesses.
   expect(notes('pinMode(6, OUTPUT);', 'maker:chip:odd')[6]).toBe('');
 });

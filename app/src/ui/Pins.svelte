@@ -11,7 +11,7 @@
   const helped = $derived(files.some((f) => f.name === HELPER));
   const used = $derived.by(() => {
     const source = files.filter((f) => f.name !== HELPER).map((f) => f.text).join('\n');
-    const pins = pinsOf(source, app.board?.fqbn);
+    const pins = pinsOf(source, app.fqbn);
     const chip = chipOf(app.board?.fqbn);
     if (chip?.serial && usesSerial(source))
       for (const [i, use] of (['Serial receive', 'Serial send'] as const).entries())
