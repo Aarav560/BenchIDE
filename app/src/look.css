@@ -1,0 +1,34 @@
+@property --tint { syntax: '<color>'; inherits: true; initial-value: #a9bcff; }
+:root {
+  color-scheme: dark;
+  --ui: 'Inter Variable', 'Segoe UI', sans-serif;
+  --mono: 'Geist Mono Variable', Consolas, monospace;
+  --tint: #a9bcff;
+  --ink: #f2f2f3; --soft: #a0a0a6; --dim: #808087;
+  --card: #0d0d0e; --line: #ffffff17; --lift: #ffffff12; --lifted: #ffffff1f;
+  --err: #ff6f61; --errink: #1c0503;
+  --sw: 228px; --side: 1; --open: 0; --split: 0.5;
+  --ease: cubic-bezier(.32, .72, 0, 1);
+  transition: --tint .5s;
+}
+* { box-sizing: border-box; min-width: 0; }
+html, body, #app { height: 100%; margin: 0; }
+body { overflow: hidden; background: #000; color: var(--ink); font: 13.5px/1.35 var(--ui); letter-spacing: -.006em; -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+button { border: 0; background: none; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; }
+h2, p { margin: 0; }
+canvas { display: block; }
+.dots { image-rendering: pixelated; }
+:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
+svg.i { width: 18px; height: 18px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ic { width: 30px; height: 30px; flex: none; border-radius: 8px; display: grid; place-items: center; color: var(--soft); transition: background .15s, color .15s; }
+.ic:hover, .ic[aria-pressed='true'] { background: var(--lift); color: var(--ink); }
+.key { height: 30px; padding: 0 11px; border-radius: 8px; background: var(--lift); white-space: nowrap; transition: background .15s, color .15s; }
+.key:hover { background: #ffffff20; }
+.key[aria-pressed='true'], .key.main { background: var(--ink); color: #000; }
+.pop { background: #1b1b1d; border-radius: 12px; box-shadow: 0 0 0 1px #ffffff1a, 0 18px 50px #000c; transform-origin: 50% 0; animation: pop .26s var(--ease); }
+@keyframes pop { from { opacity: 0; transform: scale(.95); } }
+.head { position: absolute; left: 0; right: 0; top: 0; z-index: 2; display: flex; align-items: flex-start; gap: 4px; padding: 14px 12px 0 18px; }
+.head > :first-child { margin-right: auto; }
+.title { font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 30px; }
+.foot { position: absolute; left: 18px; right: 18px; bottom: 11px; display: flex; justify-content: space-between; gap: 12px; color: var(--dim); font-size: 13px; }
+.still *, .still { transition-duration: .01ms !important; animation-duration: .01ms !important; }

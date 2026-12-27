@@ -421,7 +421,7 @@ impl Bench {
         .await
         .map_err(|e| e.to_string())??;
         if let Some(speed) = report.baud {
-            let _ = self.store.change(|s| drop(s.speeds.insert(port, speed)));
+            let _ = self.store.change(|s| _ = s.speeds.insert(port, speed));
         }
         let Report {
             board,

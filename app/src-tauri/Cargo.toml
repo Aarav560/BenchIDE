@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 bench-build.workspace = true

@@ -71,7 +71,7 @@ mod tests {
     fn remembers_and_survives_damage() {
         let path = std::env::temp_dir().join(format!("bench-settings-{}/s.json", std::process::id()));
         Store::load(&path)
-            .change(|s| drop(s.speeds.insert("COM5".into(), 460_800)))
+            .change(|s| _ = s.speeds.insert("COM5".into(), 460_800))
             .unwrap();
         assert_eq!(Store::load(&path).get().speeds["COM5"], 460_800);
         fs::write(&path, "{oops").unwrap();
