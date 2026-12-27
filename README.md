@@ -4,7 +4,7 @@ A Windows desktop app that replaces the Arduino IDE: the code, the board and a l
 
 The name is a placeholder. It is defined once, in `product.json`.
 
-**Status:** early. See [docs/STATUS.md](docs/STATUS.md) for what works today and how to try it.
+**Status:** early. The app runs with a simulated board and has not been tried on Windows or a real board yet. See [docs/STATUS.md](docs/STATUS.md) for how to run it.
 
 | Document | What it holds |
 |---|---|
