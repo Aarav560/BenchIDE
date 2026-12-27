@@ -1,8 +1,14 @@
 # Status
 
-Milestone 1 is built and waits for a run on Windows. The upload engines of Milestone 2 are connected to it.
+Milestones 1 and 3 to 7 are built. Milestone 2 is built too, but its last step is missing: uploads and timings on real boards.
 
 ## How to try it
+
+Run the installer. Windows says the publisher is unknown, because the installer is not signed: choose **More info**, **Run anyway**. With no board connected, the app uses a simulated Uno that plays a radar demo.
+
+For real boards, follow [HARDWARE.md](HARDWARE.md).
+
+## How to build it
 
 On Windows, with [Node 22](https://nodejs.org) and [Rust](https://rustup.rs) (which also asks for the Visual Studio C++ build tools):
 
@@ -12,42 +18,46 @@ npm install
 npx tauri dev
 ```
 
-Press **Run**. With no board connected, the app uses a simulated Uno that plays a radar demo.
+`npm run installer` makes the installer. It downloads Arduino's tools once and checks them.
 
-Compiling needs `arduino-cli`. Arduino IDE 2 includes one, or run `winget install ArduinoSA.CLI`.
+## Tried on Windows
 
-For real boards, follow [HARDWARE.md](HARDWARE.md).
+An earlier build, by the owner: the window and the simulated board work. Everything added since then has only run on Linux and in Chromium.
 
-## Works, with tests
+## Tested here
 
-| Part | How it was tested |
+| Part | How |
 |---|---|
-| The window: editor, sidebar, Run, radar, plot, serial, pins, command bar | The real app on Linux (`app/tests/window.mjs`), and in Chromium with a scripted backend (`app/tests/flows.mjs`) |
-| Compiling, with errors shown at their line | Real compiler: Uno through the app, ESP32 through the build service only |
-| Serial formats, port manager, simulated port | Unit tests and virtual ports |
+| The window | The real app on Linux (`app/tests/window.mjs`), and Chromium with a scripted backend (`app/tests/flows.mjs`) |
+| 60 frames a second with radar, plot and Serial live while typing | Measured in Chromium, which WebView2 is built on: median and 95% 16.7 ms |
+| Completion, parameter hints, formatting | The real language server in the real window |
+| Compiling, exporting | Real compilers |
+| Pinned projects build without the internet | Real compiler, with the network cut off |
+| Panels cannot reach the app, the network or the page; an endless loop is stopped | A hostile panel, in Chromium. In the real Linux window, without the loop |
+| The assistant | The real app and its real `--mcp` program, up to a refused upload |
+| Crash explanations, memory view | Real ESP32 and Uno programs |
+| Serial formats, port manager | Unit tests and virtual ports |
 | Uno uploader | A fake Optiboot with lost bytes, noise, a wrong chip, worn flash and a board flashed by another program |
-| ESP32 uploader | The real ESP32 ROM in QEMU, without the stub, at 115200 baud |
-| Going back to an earlier upload | Unit tests; its screen with a scripted backend |
+| ESP32 uploader | The real ESP32 ROM in QEMU, without the fast helper, at 115200 baud |
 
 ## Not tested
 
-- **Nothing has run on Windows.** The app compiles for Windows from Linux; that program has never been started.
-- **No real board has been used.**
-- Finding `arduino-cli` inside Arduino IDE 2: the folder comes from users' logs, and the versions it ships have not been tried with this app.
-- Installing board support from inside the app: only its screen, with a scripted backend.
-- The `arduino-cli` upload fallback has never run.
+- **No real board has been used.** That covers uploading, resetting, unplugging, crashes from a real chip, live pin levels, programmers and bootloaders.
+- **The installer has only been unpacked, never run**, and the language tools have not run on Windows.
+- Installing libraries and boards from inside the app: the screens with a scripted backend, and only parts of the service behind them for real.
+- Map images: openstreetmap.org could not be reached from here.
+- Views in a window of their own: in Chromium, not in the real app.
+- The `arduino-cli` upload for boards other than Uno and ESP32.
 
 ## Known problems
 
-- **ESP32 connections waste about 6 seconds.** `espflash` 4.7.0 asks a classic ESP32 a question its ROM rejects within 1 ms, does not recognise the rejection, and waits 3 seconds, twice. `esptool` handles it. Seen in QEMU with the real ROM, so real chips should behave the same. It needs a patch to `espflash`.
-- **The Linux window draws about 36 frames a second** here, with software rendering. Chromium, which WebView2 on Windows is built on, holds 60 in the same container.
-
-## Missing from Milestone 1
-
-Autocomplete, go to definition, formatting, board option menus, choosing the compiler warning level, serial timestamps, choosing the baud rate by hand, preferences. [PARITY.md](PARITY.md) lists every feature.
+- ESP32 crashes on RISC-V chips (C3, C6, H2) cannot be decoded fully, because they print no call list. The app says so and shows the line it stopped at.
+- **The Linux window draws about 30 frames a second** here, with software rendering.
+- On Linux, a panel in an endless loop still blocks the window.
+- The app is in English only.
 
 ## Next
 
-1. The owner's run on Windows, then on the real boards.
-2. The rest of Milestone 1.
-3. The `espflash` fix and measured benchmarks (Milestone 2).
+1. The owner's run of the installer on Windows, then of [HARDWARE.md](HARDWARE.md).
+2. The upload timings for [BENCHMARKS.md](BENCHMARKS.md), which need the boards.
+3. Step debugging (Milestone 8), which the brief plans separately.

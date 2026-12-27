@@ -27,6 +27,30 @@ Uploading replaces the program on the board. It never changes fuses or the bootl
 2. Open a small sketch that prints with `Serial.println`; the radar example is written for the Uno.
 3. Press **Run**. Installing ESP32 support is a large download, once.
 4. If it stops at **Connecting**, hold the **BOOT** button on the board and press **Run** again.
-5. Expect about 6 seconds of waiting at **Connecting**. That is the known problem in [STATUS.md](STATUS.md).
+5. **Connecting** should take about a second. If it takes 6 or more, say so: a wait of that length was just removed.
+
+### Live pins, on either board
+
+1. Open **Pins** and press **Live levels**. The app asks before it adds `bench_pins.h` to the sketch.
+2. Press **Run**. Pins should now show **High**, **Low** or a number, and change when you touch or press something.
+
+### A crash, on the ESP32
+
+1. Put `int *nowhere = nullptr; *nowhere = 1;` at the end of `setup()` and press **Run**.
+2. Serial should show a card, **The board crashed**, that says the program wrote to memory it does not own and links to that line.
+
+### Timings
+
+`benchctl` measures our uploader against `arduino-cli`, ten runs each. It writes to the Uno about 200 times and to the ESP32 about 130 times. Flash is rated for 10,000 writes or more. Use your own port:
+
+```bash
+benchctl upload arduino:avr:uno COM3
+```
+
+```bash
+benchctl upload esp32:esp32:esp32 COM5
+```
+
+Send the tables it prints. They go into [BENCHMARKS.md](BENCHMARKS.md) as they are, also where we lose.
 
 If anything differs, send the status text and, if there is one, the **Compiler output**.

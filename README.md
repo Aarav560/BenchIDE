@@ -4,7 +4,7 @@ A Windows desktop app that replaces the Arduino IDE: the code, the board and a l
 
 The name is a placeholder. It is defined once, in `product.json`.
 
-**Status:** early. The app runs with a simulated board and has not been tried on Windows or a real board yet. See [docs/STATUS.md](docs/STATUS.md) for how to run it.
+**Status:** feature-complete apart from step debugging. The simulated board works on Windows. No real board has been tried yet. See [docs/STATUS.md](docs/STATUS.md).
 
 | Document | What it holds |
 |---|---|
@@ -14,6 +14,8 @@ The name is a placeholder. It is defined once, in `product.json`.
 | [docs/STATUS.md](docs/STATUS.md) | Done, next, known problems |
 | [docs/PARITY.md](docs/PARITY.md) | Arduino IDE features and where each stands |
 | [docs/HARDWARE.md](docs/HARDWARE.md) | The boards used for testing |
+| [docs/PANELS.md](docs/PANELS.md) | How to make a panel |
+| [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) | Programs that come with the installer |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Speed measurements |
 | [docs/mockups/index.html](docs/mockups/index.html) | The chosen look, clickable |
 
