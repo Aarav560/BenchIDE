@@ -14,6 +14,12 @@
     check: '<path d="M3.500 9.500l3.500 3.500 7.500-8"/>',
     board: '<rect x="2.500" y="4" width="13" height="10" rx="2"/><path d="M6 7.500h3M6 10.500h6"/>',
     back: '<path d="M3.500 5.500v4h4M3.900 9.300A5.500 5.500 0 1 1 5 13"/>',
+    out: '<path d="M7.500 3.500h-4v11h11v-4M10.500 3h4.500v4.500M15 3L8.500 9.500"/>',
+    more: '<path d="M4.500 9h.01M9 9h.01M13.500 9h.01" stroke-width="2.400"/>',
+    settings: '<path d="M2.500 5.500h7M13.500 5.500h2M2.500 12.500h2M8.500 12.500h7"/><circle cx="11.500" cy="5.500" r="2"/><circle cx="6.500" cy="12.500" r="2"/>',
+    packages: '<path d="M2.500 5.500L9 2.500l6.500 3v7L9 15.500l-6.500-3zM2.500 5.500L9 8.500l6.500-3M9 8.500v7"/>',
+    panels: '<rect x="2.500" y="3" width="5.500" height="5.500" rx="1.500"/><rect x="10" y="3" width="5.500" height="5.500" rx="1.500"/><rect x="2.500" y="10" width="5.500" height="5" rx="1.500"/><path d="M12.750 10v5M10.250 12.500h5"/>',
+    memory: '<path d="M3 15V9.500M7 15V3M11 15V7M15 15v-3.500" stroke-width="2.200"/>',
     down: '<path d="M4.500 7l4.500 4.500L13.500 7"/>',
   };
   export type IconName = keyof typeof SHAPES;

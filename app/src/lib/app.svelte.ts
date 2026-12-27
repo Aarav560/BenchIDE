@@ -1,13 +1,17 @@
-import { ask, open, save } from '@tauri-apps/plugin-dialog';
+import { open, save } from '@tauri-apps/plugin-dialog';
 import { backend, problem } from './backend';
-import type { Batch, Board, Format, Problem, Sketch, Step, Uploaded, Work } from './backend';
+import type { Batch, Board, Format, Install, Lock, PanelInfo, Problem, Sketch, Step, Uploaded, Value, Work } from './backend';
 import type { Rgb } from './dither';
+import { THEMES, wear, type Theme } from './look';
+import { HELPER, helper, pinsOf, withHelper } from './pins';
 import { Spring, clamp, motion } from './spring';
-import { Stream } from './stream';
+import { match } from './stream';
+import { Wire, type Action } from './wire.svelte';
 
-export type Tool = 'radar' | 'plot' | 'serial' | 'pins' | 'output';
-export const TOOLS: Record<Tool, string> = { radar: 'Radar', plot: 'Plot', serial: 'Serial', pins: 'Pins', output: 'Compiler output' };
-const TINTS: Rgb[] = [[169, 188, 255], [255, 190, 150], [150, 226, 190], [232, 170, 240], [240, 216, 140]];
+/** A built-in view, or `ext:` and a panel's id. `@` and a port at the end ties it to another board than the sketch's. */
+export type View = string;
+export const VIEWS: Record<string, string> = { radar: 'Radar', plot: 'Plot', serial: 'Serial', pins: 'Pins', memory: 'Memory', output: 'Compiler output' };
+const TOGETHER = 4;
 const AUTOSAVE = 600;
 const BACKGROUND_BUILD = 1200;
 
@@ -15,81 +19,123 @@ export interface Space {
   sketch: Sketch;
   file: string;
   port: string | null;
+  tint: number;
   /** The live view to open after an upload. Unset until the user has chosen one. */
-  live: Tool | null;
-  tool: Tool;
+  live: View | null;
+  views: View[];
   open: boolean;
+  /** The share of the height each view gets. */
+  sizes: Record<View, number>;
   /** Set by hand when several formats fit. */
   format: Format | null;
   range: number;
+  /** Serial speeds chosen by hand, by port. */
+  speeds: Record<string, number>;
+  /** Choices in the board's menus, by board. */
+  options: Record<string, Record<string, string>>;
+  programmer: string;
+  /** Build with the versions in `sketch.yaml`. Null until the user was asked. */
+  pinned: boolean | null;
+  /** Which field is which input, and the settings, by panel. */
+  fields: Record<string, Record<string, string>>;
+  settings: Record<string, Record<string, Value>>;
 }
+type Kept = Omit<Space, 'sketch'>;
+type Saved = { folder: string } & Kept;
+export interface Preferences { reduced: boolean; theme: Theme; font: number; assistant: boolean; maps: boolean }
 export interface Mark { file: string; line: number; column: number; message: string; error: boolean }
-export interface Action { label: string; run: () => void }
-type Saved = { folder: string } & Pick<Space, 'file' | 'port' | 'live' | 'tool' | 'open' | 'format' | 'range'>;
-export type Bar = 'commands' | 'boards' | 'kinds' | 'builds';
+export type Bar = 'commands' | 'boards' | 'kinds' | 'builds' | 'panels';
+export type Mode = 'run' | 'verify' | 'upload';
+export interface Question { title: string; text: string; detail?: string; choices: string[]; done: (choice: string | null) => void }
 
 const css = (name: string) => (v: number) => document.documentElement.style.setProperty(name, String(v));
-const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
+export const plain = (fqbn: string) => fqbn.split(':').slice(0, 3).join(':');
+export const kindOf = (view: View) => view.split('@')[0]!;
+export const portOf = (view: View) => view.split('@')[1] ?? null;
+/** Views that show a board's data, and so need its port. */
+export const isLive = (view: View) => !['pins', 'memory', 'output'].includes(kindOf(view));
 
 class App {
   spaces = $state<Space[]>([]);
   at = $state(0);
   boards = $state<Board[]>([]);
   known = $state.raw<[string, string][]>([]);
-  connected = $state<string | null>(null);
-  baud = $state(9600);
+  panels = $state.raw<PanelInfo[]>([]);
+  prefs = $state<Preferences>({ reduced: motion.reduced, theme: 'black', font: 13.5, assistant: false, maps: false });
+  warnings = $state('');
+  boardLists = $state.raw<string[]>([]);
   status = $state('');
   action = $state.raw<Action | null>(null);
   phase = $state<string | null>(null);
   marks = $state.raw<Mark[]>([]);
   output = $state('');
   bar = $state<Bar | null>(null);
-  /** A view that suits the data, waiting for the user's yes. */
-  offer = $state.raw<{ text: string; choices: Action[] } | null>(null);
-  reduced = $state(motion.reduced);
+  /** Covers the editor and the views. */
+  page = $state<'packages' | 'settings' | null>(null);
+  questions = $state.raw<Question[]>([]);
+  /** The versions the project asks for. */
+  lock = $state.raw<Lock | null>(null);
+  /** Source files outside the sketch, shown read-only: the path and its text. */
+  outside = $state.raw<{ path: string; text: string; line: number } | null>(null);
   /** Goes up with every edit, so views that read the code know when to look again. */
   edits = $state(0);
+  /** Goes up when libraries or boards were installed or removed. */
+  installed = $state(0);
+  /** Goes up with every finished build. */
+  built = $state(0);
 
   space = $derived(this.spaces[this.at]);
   board = $derived(this.boards.find((b) => b.port === this.space?.port));
-  tint = $derived(TINTS[this.at % TINTS.length]!);
+  fqbn = $derived(this.fqbnOf(this.space, this.board));
+  wire = $derived(this.wireOf(this.space?.port ?? ''));
+  tint = $derived.by((): Rgb => {
+    const { tints } = THEMES[this.prefs.theme];
+    return tints[(this.space?.tint ?? 0) % tints.length]!;
+  });
 
   /** Read by the draw loop; not reactive on purpose. */
   progress = 0;
-  stream = new Stream();
-  hold: number | null = null;
-  rewind: number | null = null;
-
   side = new Spring(1, css('--side'));
   open = new Spring(0, css('--open'), 190, 27);
   split = new Spring(0.5, css('--split'), 210, 24);
   /** Set by the window: carries the filled button over to the panel. */
   morph: () => Promise<void> = async () => this.open.to(1);
-  /** Set by the editor: puts text that changed on disk into its model. */
+  /** Set by the editor: puts text that changed on disk into its model, and moves the cursor. */
   reload: (space: Space, name: string, text: string) => void = () => {};
+  jump: (line: number, column: number) => void = () => {};
+  format: () => unknown = () => {};
+  /** Set in windows of their own, which pass their requests to the main window. */
+  remote: ((name: string, ...args: unknown[]) => Promise<unknown>) | null = null;
+  /** Set by the main window: passes data on to views in windows of their own. */
+  relay: (port: string, batch: Batch) => void = () => {};
 
+  /** Ports shown in windows of their own, by window. */
+  popped = new Map<string, string>();
+
+  private wires = new Map<string, Wire>();
   private dirty = new Map<string, { space: Space; name: string }>();
   private saveTimer = 0;
   private buildTimer = 0;
   /** Boards whose support is installed, so that background builds can work. */
   private buildable = new Set<string>();
-  private wanted = false;
-  private connecting: Promise<boolean> | null = null;
   private started = false;
 
   // ---- start and settings
 
   async start() {
-    const { ui, known } = await backend.hello();
+    const { ui, known, warnings, board_lists } = await backend.hello();
     this.known = known;
-    const saved = (ui ?? {}) as { spaces?: Saved[]; at?: number; side?: number; split?: number; reduced?: boolean };
-    if (saved.reduced) this.setReduced(true);
+    this.warnings = warnings || 'default';
+    this.boardLists = board_lists;
+    type Old = Saved & { tool?: View };
+    const saved = (ui ?? {}) as { spaces?: Old[]; at?: number; side?: number; split?: number; reduced?: boolean; prefs?: Partial<Preferences> };
+    this.setPreferences({ ...(saved.reduced ? { reduced: true } : {}), ...saved.prefs });
     const lost: string[] = [];
-    for (const { folder, ...rest } of saved.spaces ?? []) {
+    for (const { folder, tool, ...rest } of saved.spaces ?? []) {
       try {
         const sketch = await backend.openSketch(folder);
         const file = sketch.files.some((f) => f.name === rest.file) ? rest.file : sketch.files[0]!.name;
-        this.spaces.push({ ...rest, sketch, file });
+        this.spaces.push({ ...this.fresh(sketch), ...(tool ? { views: [tool] } : {}), ...rest, file });
       } catch {
         lost.push(folder);
       }
@@ -99,27 +145,32 @@ class App {
     if (innerWidth >= 760) this.side.set(saved.side ?? 1);
     this.split.set(clamp(saved.split ?? 0.5, 0.3, 0.7));
     this.started = true;
-    await this.refreshBoards();
+    await Promise.all([this.refreshBoards(), this.refreshPanels()]);
     this.ready();
     if (lost.length) this.say(`${lost.join(', ')} could not be opened. It may have been moved.`);
-    if (this.space?.open) this.show(this.space.tool);
+    this.enter();
     setInterval(() => void this.refreshBoards(), 1500);
   }
 
   private fresh(sketch: Sketch): Space {
-    return { sketch, file: sketch.files[0]!.name, port: null, live: null, tool: 'serial', open: false, format: null, range: 40 };
+    return {
+      sketch, file: sketch.files[0]!.name, port: null, tint: this.spaces.length, live: null, views: ['serial'], open: false, sizes: {},
+      format: null, range: 40, speeds: {}, options: {}, programmer: '', pinned: null, fields: {}, settings: {},
+    };
   }
 
   remember() {
     if (!this.started) return;
     const spaces: Saved[] = this.spaces.map(({ sketch, ...s }) => ({ ...s, folder: sketch.folder }));
-    const ui = { spaces, at: this.at, side: this.side.target, split: this.split.target, reduced: this.reduced };
+    const ui = { spaces, at: this.at, side: this.side.target, split: this.split.target, prefs: this.prefs };
     backend.remember($state.snapshot(ui)).catch((e) => this.fail(e));
   }
 
-  setReduced(on: boolean) {
-    motion.reduced = this.reduced = on;
-    document.documentElement.classList.toggle('still', on);
+  setPreferences(change: Partial<Preferences>) {
+    Object.assign(this.prefs, change);
+    motion.reduced = this.prefs.reduced;
+    document.documentElement.classList.toggle('still', this.prefs.reduced);
+    wear(this.prefs.theme);
     this.remember();
   }
 
@@ -133,14 +184,29 @@ class App {
     this.say(p.fix ? `${p.message} ${p.fix}` : p.message, action);
   }
 
+  /** Asks inside the window. The answer is one of the choices, or null when the user closed the question. */
+  ask(question: Omit<Question, 'done'>): Promise<string | null> {
+    return new Promise((done) => {
+      const q: Question = { ...question, done: (choice) => { this.questions = this.questions.filter((o) => o !== q); done(choice); } };
+      this.questions = [...this.questions, q];
+    });
+  }
+
   private ready() {
     const b = this.board;
     if (!b) this.say('No board connected. Plug one in, or choose the simulator.', { label: 'Choose a board', run: () => (this.bar = 'boards') });
-    else if (b.simulated) this.say('Ready. The simulated board plays a radar demo.');
+    else if (b.simulated) this.say(b.port === 'Simulator' ? 'Ready. The simulated board plays a radar demo.' : `Ready. ${b.port} plays in a loop.`);
     else this.say(`Ready. ${b.name} on ${b.port}.`);
   }
 
   // ---- boards
+
+  private fqbnOf(s: Space | undefined, board: Board | undefined): string | null {
+    if (!s || !board?.fqbn) return null;
+    const base = plain(board.fqbn);
+    const chosen = Object.entries(s.options[base] ?? {}).map(([k, v]) => `${k}=${v}`).join(',');
+    return chosen ? `${base}:${chosen}` : board.fqbn;
+  }
 
   private async refreshBoards() {
     if (this.phase) return; // a board resets during an upload and may vanish for a moment
@@ -153,6 +219,8 @@ class App {
     if (this.phase) return;
     const before = this.boards;
     if (JSON.stringify(before) !== JSON.stringify(boards)) this.boards = boards;
+    // Boards that were plugged back in are read again.
+    for (const w of this.wires.values()) if (w.wanted && !w.connected && boards.some((b) => b.port === w.port)) void this.connect(w.port);
     const s = this.space;
     if (!s) return;
     const added = boards.filter((b) => !b.simulated && !before.some((o) => o.port === b.port));
@@ -160,27 +228,27 @@ class App {
       const real = boards.find((b) => !b.simulated);
       if (real) this.useBoard(real);
       else s.port = boards.find((b) => b.simulated)?.port ?? null;
-    } else if (added[0] && before.length && s.port !== added[0].port) {
+    } else if (added[0] && before.length && s.port !== added[0].port && !this.wireOf(added[0].port).wanted) {
       const board = added[0];
       this.say(`${board.name} was plugged in on ${board.port}.`, { label: 'Use it', run: () => this.useBoard(board) });
     }
-    if (this.wanted && !this.connected && this.board && !this.connecting) void this.connect();
   }
 
   useBoard(board: Board) {
     const s = this.space;
     if (!s || this.phase) return;
-    const live = this.wanted;
-    this.release();
+    const old = s.port;
+    const live = !!old && this.wireOf(old).wanted;
     s.port = board.port;
     s.format = null;
+    if (old && old !== board.port) this.releaseUnused(old);
     this.marks = [];
     this.remember();
     this.ready();
-    if (!board.fqbn) {
+    if (!board.fqbn && !board.simulated) {
       this.say(`Which board is on ${board.port}? Its USB chip is used by several.`, { label: 'Choose', run: () => (this.bar = 'kinds') });
       this.bar = 'kinds';
-    } else if (live) void this.connect();
+    } else if (live || (s.open && s.views.some(isLive))) void this.connect();
   }
 
   async setKind(fqbn: string) {
@@ -191,133 +259,406 @@ class App {
     this.ready();
   }
 
-  // ---- serial
-
-  /** Opens the port, or waits for the attempt that is already running. */
-  connect(): Promise<boolean> {
-    this.connecting ??= this.openPort().finally(() => (this.connecting = null));
-    return this.connecting;
+  /** All boards that could be on a port: the common ones and everything installed. */
+  async allBoards(): Promise<[string, string][]> {
+    const more = await backend.allBoards().catch(() => []);
+    return [...this.known, ...more.filter(([fqbn]) => !this.known.some((k) => k[0] === fqbn))];
   }
 
-  private async openPort(): Promise<boolean> {
+  setOption(id: string, value: string, isDefault: boolean) {
     const s = this.space;
-    if (!s || !this.board) return false;
-    const port = this.board.port;
-    if (this.connected === port) return true;
-    this.wanted = true;
-    this.stream.clear();
-    this.offer = null;
+    if (!s || !this.board?.fqbn) return;
+    const chosen = { ...s.options[plain(this.board.fqbn)], [id]: value };
+    if (isDefault) delete chosen[id];
+    s.options[plain(this.board.fqbn)] = chosen;
+    this.marks = [];
+    this.remember();
+  }
+
+  // ---- serial
+
+  wireOf(port: string): Wire {
+    let wire = this.wires.get(port);
+    if (!wire) this.wires.set(port, (wire = new Wire(port)));
+    return wire;
+  }
+
+  /** Opens the port, or waits for the attempt that is already running. */
+  connect(port = this.space?.port ?? ''): Promise<boolean> {
+    const wire = this.wireOf(port);
+    wire.connecting ??= this.openPort(wire).finally(() => (wire.connecting = null));
+    return wire.connecting;
+  }
+
+  /** The sketch that belongs to a port: the one in front if it can be. */
+  private owner(port: string): Space | undefined {
+    return this.space?.port === port ? this.space : this.spaces.find((s) => s.port === port);
+  }
+
+  private async openPort(wire: Wire): Promise<boolean> {
+    const { port } = wire;
+    if (this.remote) return wire.connected;
+    if (!this.boards.some((b) => b.port === port)) return false;
+    if (wire.connected) return true;
+    const s = this.owner(port) ?? this.space;
+    if (!s) return false;
+    wire.wanted = true;
+    wire.reset();
     try {
-      this.baud = await backend.connect(port, this.mainText(s), s.format, (b) => {
-        if (this.space === s && s.port === port) this.receive(s, b);
-      });
-      if (this.space !== s || s.port !== port) return false;
-      this.connected = port;
+      wire.baud = await backend.connect(port, this.mainText(s), s.speeds[port] ?? null, s.port === port ? s.format : null, (b) => this.receive(wire, b));
+      if (!wire.wanted) return false; // released in the meantime
+      wire.connected = true;
       return true;
     } catch (e) {
-      this.wanted = false;
-      this.fail(e, { label: 'Try again', run: () => void this.connect() });
+      wire.wanted = false;
+      this.fail(e, { label: 'Try again', run: () => void this.connect(port) });
       return false;
     }
   }
 
-  release() {
-    this.wanted = false;
-    this.connected = null;
-    this.offer = null;
-    this.hold = this.rewind = null;
-    this.stream.clear();
-    backend.disconnect().catch((e) => this.fail(e));
+  release(port: string) {
+    const wire = this.wireOf(port);
+    if (!wire.wanted && !wire.connected) return;
+    wire.wanted = wire.connected = wire.recording = false;
+    wire.reset();
+    backend.disconnect(port).catch((e) => this.fail(e));
   }
 
-  private receive(s: Space, batch: Batch) {
-    this.stream.add(batch, performance.now());
+  /** Frees a port that no open sketch needs any more. */
+  releaseUnused(port: string) {
+    if (![...this.popped.values()].includes(port) && !this.spaces.some((s) => s.port === port || s.views.some((v) => portOf(v) === port))) this.release(port);
+  }
+
+  private async reconnect(port: string) {
+    this.release(port);
+    await this.connect(port);
+  }
+
+  setSpeed(port: string, speed: number | null) {
+    const s = this.owner(port) ?? this.space;
+    if (!s) return;
+    if (speed) s.speeds[port] = speed;
+    else delete s.speeds[port];
+    this.remember();
+    void this.reconnect(port);
+  }
+
+  private receive(wire: Wire, batch: Batch) {
+    if (!wire.wanted) return;
+    this.relay(wire.port, batch);
+    this.take(wire, batch);
     if (batch.state?.is === 'closed') {
-      this.connected = null;
+      wire.connected = wire.recording = false;
       this.say(`${batch.state.why} It reconnects when you plug the board back in.`);
     }
-    if (batch.state?.is === 'resumed') this.stream.clear();
-    if (batch.unclear.length && !this.offer) {
+    const s = this.owner(wire.port);
+    if (!s) return;
+    if (batch.unclear.length && !wire.offer) {
       const names: Record<Format, string> = {
         radar: 'Angle and whole distance', 'radar-decimal': 'Angle and decimal distance', csv: 'Numbers in columns', labels: 'Named values', 'json-lines': 'JSON',
       };
-      this.offer = {
-        text: 'This data can be read in two ways.',
-        choices: batch.unclear.map((f) => ({ label: names[f], run: () => this.readAs(f) })),
+      const readAs = (format: Format) => () => {
+        s.format = format;
+        this.remember();
+        void this.reconnect(wire.port);
       };
+      wire.offer = { text: 'This data can be read in two ways.', choices: batch.unclear.map((f) => ({ label: names[f], run: readAs(f) })) };
     }
-    if (batch.format) this.suggest(s, batch.format[1]);
+    if (batch.format) wire.suits = batch.format[1];
+    if (wire.suits && wire.fields.length) {
+      this.suggest(s, wire, wire.suits);
+      wire.suits = null;
+    }
+    if (/Backtrace:|register dump/.test(batch.text)) this.explain(s, wire);
   }
 
-  private readAs(format: Format) {
-    if (!this.space) return;
-    this.space.format = format;
-    this.remember();
-    this.release();
-    void this.connect();
+  /** What the main window and a window of its own have in common. */
+  take(wire: Wire, batch: Batch) {
+    if (batch.state?.is === 'resumed') {
+      wire.stream.clear();
+      wire.crash = null;
+    }
+    wire.stream.add(batch, performance.now());
+    const latest = batch.readings.at(-1)?.fields;
+    if (latest && (latest.length !== wire.fields.length || latest.some((f, i) => f.name !== wire.fields[i]))) wire.fields = latest.map((f) => f.name);
   }
 
   /** Asks the first time. The answer is kept for the project. */
-  private suggest(s: Space, tool: 'radar' | 'plot') {
-    if (s.live || (s.open && s.tool === tool)) return;
-    const choose = (live: Tool) => () => {
+  private suggest(s: Space, wire: Wire, suits: 'radar' | 'plot') {
+    // A panel whose inputs are all there by name knows the data better than a plot does.
+    const known = this.panels.filter((p) => {
+      const needed = p.inputs.filter((i) => !i.optional);
+      const found = match(p.inputs, wire.fields.filter((n) => !/^value\d+$/.test(n)));
+      return needed.length > 1 && needed.every((i) => found[i.id]);
+    });
+    const grids = suits === 'plot' && wire.fields.length >= 16 ? this.panels.filter((p) => p.built_in && ['heatmap', 'matrix'].includes(p.id)) : [];
+    const views = suits === 'radar' ? ['radar'] : [...known, ...grids].map((p) => `ext:${p.id}`).slice(0, 3);
+    if (!views.length) views.push('plot');
+    if (s.live || (s.open && views.some((v) => s.views.includes(v)))) return;
+    const choose = (live: View) => () => {
       s.live = live;
-      this.offer = null;
+      wire.offer = null;
       this.show(live);
     };
-    this.offer = {
-      text: tool === 'radar' ? 'This looks like a radar sweep.' : 'These are numbers that can be plotted.',
-      choices: [{ label: `Open ${TOOLS[tool]}`, run: choose(tool) }, { label: 'Keep Serial', run: choose('serial') }],
-    };
+    const text = suits === 'radar' ? 'This looks like a radar sweep.' : known.length ? `This looks like data for ${known[0]!.name}.`
+      : grids.length ? 'These could be the cells of a grid.' : 'These are numbers that can be plotted.';
+    wire.offer = { text, choices: [...views.map((v) => ({ label: `Open ${this.title(v)}`, run: choose(v) })), { label: 'Keep Serial', run: choose('serial') }] };
   }
 
-  send(text: string) {
-    return backend.send(text).catch((e) => this.fail(e));
+  private explaining = 0;
+  /** The board printed a crash: names the lines that led to it. */
+  private explain(s: Space, wire: Wire) {
+    clearTimeout(this.explaining);
+    this.explaining = window.setTimeout(async () => {
+      const board = this.boards.find((b) => b.port === wire.port);
+      if (!board?.fqbn) return;
+      try {
+        const crash = await backend.decodeCrash(s.sketch.folder, board.fqbn, wire.port, wire.stream.tail(120));
+        if (!crash) return;
+        wire.crash = crash;
+        if (this.space === s) this.say(`The board crashed. ${crash.meaning || crash.reason}`, s.open && s.views.includes('serial') ? null : { label: 'Show where', run: () => this.show('serial') });
+      } catch (e) {
+        this.fail(e);
+      }
+    }, 300);
+  }
+
+  sendTo(port: string, text: string): Promise<unknown> {
+    if (this.remote) return this.remote('sendTo', port, text);
+    return backend.send(port, text).catch((e) => this.fail(e));
+  }
+
+  async record(wire: Wire) {
+    if (wire.recording) {
+      wire.recording = false;
+      return backend.stopRecording(wire.port).then(() => this.say('The recording is saved. “Play a recording” in the command bar plays it like a board.')).catch((e) => this.fail(e));
+    }
+    const path = await save({ title: 'Record serial data', defaultPath: 'recording.jsonl', filters: [{ name: 'Recording', extensions: ['jsonl'] }] });
+    if (path) await backend.record(wire.port, path).then(() => (wire.recording = true)).catch((e) => this.fail(e));
+  }
+
+  async replay() {
+    const path = await open({ title: 'Play a recording', filters: [{ name: 'Recording', extensions: ['jsonl'] }] });
+    if (!path) return;
+    try {
+      const port = await backend.replay(path);
+      await this.refreshBoards();
+      const board = this.boards.find((b) => b.port === port);
+      if (board) this.useBoard(board);
+      this.show('serial');
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  /** Saves what is in Serial: the text with its times, or the values as a table. */
+  async exportSerial(wire: Wire) {
+    const path = await save({ title: 'Save serial data', defaultPath: 'serial.txt', filters: [{ name: 'Text with times', extensions: ['txt'] }, { name: 'Values as a table', extensions: ['csv'] }] });
+    if (!path) return;
+    const { lines, readings } = wire.stream;
+    const names = [...new Set(readings.flatMap((r) => r.fields.map((f) => f.name)))];
+    const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+    const table = () => [['time_ms', ...names.map(cell)], ...readings.map((r) => [Math.round(r.t - readings[0]!.t), ...names.map((n) => r.fields.find((f) => f.name === n)?.value ?? '')])].map((r) => r.join(',')).join('\n');
+    const text = path.toLowerCase().endsWith('.csv') ? table() : lines.map((l) => `${clock(l.t)}  ${l.text}`).join('\n');
+    await backend.saveText(path, `${text}\n`).then(() => this.say(`Saved ${path}.`)).catch((e) => this.fail(e));
   }
 
   // ---- views
 
-  show(tool: Tool, toggle = false) {
+  title(view: View): string {
+    const kind = kindOf(view);
+    const name = VIEWS[kind] ?? this.panelOf(view)?.name ?? kind.slice(4);
+    return portOf(view) ? `${name}, ${portOf(view)}` : name;
+  }
+
+  panelOf(view: View): PanelInfo | undefined {
+    const kind = kindOf(view);
+    return kind.startsWith('ext:') ? this.panels.find((p) => p.id === kind.slice(4)) : undefined;
+  }
+
+  isShown(view: View): boolean {
+    return !!this.space?.open && this.space.views.includes(view);
+  }
+
+  show(view: View, toggle = false) {
     const s = this.space;
     if (!s) return;
-    if (toggle && s.open && s.tool === tool) return this.close();
-    if (tool !== 'pins' && tool !== 'output') {
-      if (!this.board) return this.ready();
-      void this.connect();
+    this.page = null;
+    if (this.isShown(view)) return toggle ? this.close(view) : undefined;
+    if (isLive(view)) {
+      const port = portOf(view) ?? s.port ?? '';
+      if (!this.boards.some((b) => b.port === port)) return this.ready();
+      void this.connect(port);
     }
-    s.tool = tool;
+    const views = s.open ? s.views.slice() : [];
+    // Serial stays at the bottom. When it gets crowded, the oldest view makes room.
+    if (views.length >= TOGETHER) views.shift();
+    const serial = views.findIndex((v) => kindOf(v) === 'serial');
+    views.splice(kindOf(view) === 'serial' || serial < 0 ? views.length : serial, 0, view);
+    s.views = views;
     s.open = true;
     this.open.to(1);
     this.remember();
   }
 
-  close() {
-    if (!this.space) return;
-    this.space.open = false;
-    this.open.to(0);
+  close(view: View) {
+    const s = this.space;
+    if (!s) return;
+    // The last view stays while the panel slides away.
+    if (s.views.length > 1) s.views = s.views.filter((v) => v !== view);
+    else {
+      s.open = false;
+      this.open.to(0);
+    }
+    const port = portOf(view);
+    if (port && !s.views.some((v) => portOf(v) === port)) this.releaseUnused(port);
     this.remember();
+  }
+
+  async popOut(view: View) {
+    const s = this.space;
+    if (!s) return;
+    const port = portOf(view) ?? s.port ?? '';
+    const query = new URLSearchParams({ view: `${kindOf(view)}@${port}`, folder: s.sketch.folder });
+    try {
+      // The window takes a moment to ask for its data. The port must not be closed before.
+      this.popped.set(query.toString(), port);
+      await backend.popOut(query.toString(), `${this.title(view)} – ${s.sketch.name}`);
+      this.close(view);
+    } catch (e) {
+      this.fail(e);
+    }
   }
 
   go(index: number) {
     if (index === this.at || !this.spaces[index] || this.phase) return;
     void this.saveAll();
-    this.release();
     this.at = index;
+    this.page = this.outside = null;
     this.marks = [];
     this.output = '';
     this.remember();
     void this.refreshBoards().then(() => {
       this.ready();
-      if (this.space?.open) this.show(this.space.tool);
-      else this.open.to(0);
+      this.enter();
     });
+  }
+
+  /** A sketch comes to the front. */
+  private enter() {
+    const s = this.space;
+    if (!s) return;
+    this.open.to(s.open ? 1 : 0);
+    if (s.open) for (const v of s.views.filter(isLive)) void this.connect(portOf(v) ?? s.port ?? '');
+    this.lock = null;
+    void this.checkPins(s);
+  }
+
+  // ---- panels
+
+  async refreshPanels() {
+    this.panels = await backend.panels().catch(() => this.panels);
+  }
+
+  private async pickPanel(add: () => Promise<string | null>) {
+    try {
+      const id = await add();
+      if (!id) return;
+      await this.refreshPanels();
+      this.show(`ext:${id}`);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  addPanelFrom = (path: string) => this.pickPanel(() => backend.addPanel(path));
+  async addPanel(folder: boolean) {
+    const path = await open(folder ? { title: 'Add a panel from its folder', directory: true } : { title: 'Add a panel', filters: [{ name: 'Panel', extensions: ['zip'] }] });
+    if (path) await this.addPanelFrom(path);
+  }
+
+  async createPanel() {
+    const path = await save({ title: 'New panel', defaultPath: 'my-panel' });
+    if (!path) return;
+    await this.pickPanel(async () => {
+      const folder = await backend.createPanel(path);
+      this.say(`Your panel is in ${folder}. Edit panel.js in any editor; the panel here reloads when you save.`);
+      return folder.split(/[\\/]/).pop()!;
+    });
+  }
+
+  async removePanel(id: string) {
+    for (const s of this.spaces) {
+      s.views = s.views.filter((v) => kindOf(v) !== `ext:${id}`);
+      if (!s.views.length) [s.views, s.open] = [['serial'], false];
+      if (s.live === `ext:${id}`) s.live = null;
+    }
+    if (this.space && !this.space.open) this.open.to(0);
+    await backend.removePanel(id).catch((e) => this.fail(e));
+    await this.refreshPanels();
+    this.remember();
+  }
+
+  /** Whether a panel may do something. Asks the first time. Built-in panels may send; loading maps is always asked. */
+  private asking = new Map<string, Promise<boolean>>();
+  private allowed(panel: PanelInfo, permission: 'send' | 'map'): Promise<boolean> {
+    if (!panel.permissions.includes(permission)) return Promise.resolve(false);
+    if (permission === 'map' && panel.built_in ? this.prefs.maps : panel.allowed.includes(permission)) return Promise.resolve(true);
+    const key = `${panel.id} ${permission}`;
+    let answer = this.asking.get(key);
+    if (!answer) {
+      answer = this.ask(permission === 'send'
+        ? { title: `Let “${panel.name}” send to your board?`, text: 'It can then send any text to the board that its view shows. You can take this back by removing the panel.', choices: ['Allow', 'Refuse'] }
+        : { title: `Let “${panel.name}” load maps?`, text: 'Map images come from openstreetmap.org, which then learns roughly where the shown place is. They are kept on this computer.', choices: ['Allow', 'Refuse'] },
+      ).then(async (choice) => {
+        if (choice !== 'Allow') return false; // asked again only after the panel is reopened
+        this.asking.delete(key);
+        if (panel.built_in) this.setPreferences({ maps: true });
+        else {
+          await backend.allowPanel(panel.id, permission);
+          await this.refreshPanels();
+        }
+        return true;
+      });
+      this.asking.set(key, answer);
+    }
+    return answer;
+  }
+  /** A refusal holds until the panel is opened again. */
+  forgetRefusals(id: string) {
+    for (const key of [...this.asking.keys()]) if (key.startsWith(`${id} `)) this.asking.delete(key);
+  }
+
+  async panelSend(id: string, port: string, text: string): Promise<unknown> {
+    if (this.remote) return this.remote('panelSend', id, port, text);
+    const panel = this.panels.find((p) => p.id === id);
+    if (panel && (await this.allowed(panel, 'send'))) return this.sendTo(port, text.slice(0, 2000));
+  }
+
+  async panelTile(id: string, z: number, x: number, y: number): Promise<ArrayBuffer> {
+    if (this.remote) return this.remote('panelTile', id, z, x, y) as Promise<ArrayBuffer>;
+    const panel = this.panels.find((p) => p.id === id);
+    if (!panel || !(await this.allowed(panel, 'map'))) throw new Error('Maps are not allowed for this panel.');
+    return backend.tile(z, x, y).catch((e) => { throw new Error(problem(e).message); });
+  }
+
+  /** Keeps what the user set in a view with the project. */
+  saveView(folder: string, kind: string, change: { fields?: Record<string, string>; settings?: Record<string, Value>; range?: number }) {
+    if (this.remote) void this.remote('saveView', folder, kind, change);
+    const s = this.spaces.find((o) => o.sketch.folder === folder);
+    if (!s) return;
+    if (change.fields) s.fields[kind] = change.fields;
+    if (change.settings) s.settings[kind] = change.settings;
+    if (change.range) s.range = change.range;
+    if (!this.remote) this.remember();
   }
 
   // ---- sketches
 
-  private add(sketch: Sketch) {
+  add(sketch: Sketch) {
     const known = this.spaces.findIndex((s) => s.sketch.folder === sketch.folder);
     if (known < 0) this.spaces.push(this.fresh(sketch));
+    this.page = null;
     this.go(known < 0 ? this.spaces.length - 1 : known);
     this.remember();
   }
@@ -332,27 +673,60 @@ class App {
     if (path) await backend.newSketch(path).then((s) => this.add(s)).catch((e) => this.fail(e));
   }
 
-  async openExample() {
-    await backend.openExample().then((s) => this.add(s)).catch((e) => this.fail(e));
+  async openExample(path?: string) {
+    await (path ? backend.copyExample(path) : backend.openExample()).then((s) => this.add(s)).catch((e) => this.fail(e));
+  }
+
+  async newFile(name: string) {
+    const s = this.space;
+    if (!s || !name) return;
+    try {
+      if (!(await this.saveAll())) return;
+      const sketch = await backend.addFile(s.sketch.folder, name);
+      s.sketch.files = sketch.files;
+      this.pickFile(sketch.files.find((f) => f.name.toLowerCase() === name.toLowerCase())?.name ?? sketch.files.at(-1)!.name);
+    } catch (e) {
+      this.fail(e);
+    }
   }
 
   /** Takes a sketch out of the sidebar. Its files stay where they are. */
   async forget() {
     if (this.spaces.length < 2 || this.phase) return this.say('This is the only open sketch.');
     await this.saveAll();
-    this.release();
-    this.spaces.splice(this.at, 1);
+    const [gone] = this.spaces.splice(this.at, 1);
+    if (gone?.port) this.releaseUnused(gone.port);
     this.at = Math.min(this.at, this.spaces.length - 1);
     this.marks = [];
-    this.open.to(0);
     this.remember();
     await this.refreshBoards();
     this.ready();
+    this.enter();
   }
 
   pickFile(name: string) {
     if (this.space) this.space.file = name;
+    this.page = this.outside = null;
     this.remember();
+  }
+
+  /** Opens a place in the code, inside the sketch or in a library. */
+  async goto(path: string, line: number, column = 1) {
+    const s = this.space;
+    if (!s) return;
+    const file = this.inSketch(s, path);
+    if (s.sketch.files.some((f) => f.name === file)) {
+      this.pickFile(file);
+      await Promise.resolve();
+      this.jump(line, column);
+      return;
+    }
+    await backend.readSource(path).then((text) => { this.page = null; this.outside = { path, text, line }; }).catch((e) => this.fail(e));
+  }
+
+  private inSketch(s: Space, path: string): string {
+    const [folder, file] = [s.sketch.folder, path].map((p) => p.replaceAll('\\', '/')) as [string, string];
+    return file.toLowerCase().startsWith(`${folder.toLowerCase()}/`) ? file.slice(folder.length + 1) : file;
   }
 
   mainText(s: Space): string {
@@ -412,16 +786,111 @@ class App {
     }
   }
 
+  /** Adds the file that reports pin levels, or brings it up to date with the pins the sketch uses. */
+  async addPinHelper() {
+    const s = this.space;
+    const main = s?.sketch.files[0];
+    if (!s || !main) return;
+    const text = withHelper(main.text);
+    if (!text) return this.say('This sketch has no loop() to report from.');
+    const pins = pinsOf(s.sketch.files.filter((f) => f.name !== HELPER).map((f) => f.text).join('\n')).filter((p) => p.use);
+    try {
+      if (!s.sketch.files.some((f) => f.name === HELPER)) s.sketch.files = (await backend.addFile(s.sketch.folder, HELPER)).files.map((f) => s.sketch.files.find((o) => o.name === f.name) ?? f);
+      for (const [name, next] of [[HELPER, helper(pins)], [main.name, text]] as const) {
+        this.reload(s, name, next);
+        this.edited(s, name, next);
+      }
+      this.say(`${HELPER} was added to the sketch. Run it to see the levels.`);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  // ---- versions
+
+  private async checkPins(s: Space) {
+    const lock = await backend.pinned(s.sketch.folder).catch(() => null);
+    if (this.space !== s) return;
+    this.lock = lock;
+    if (lock && s.pinned === null) {
+      this.say(`This project was pinned to ${this.versions(lock)}.`, { label: 'Use those versions', run: () => void this.restore() });
+    }
+  }
+
+  versions(lock: Lock): string {
+    const all = [...lock.platforms, ...lock.libraries].map((p) => `${p.name} ${p.version}`);
+    return all.length > 3 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : all.join(', ') || 'fixed versions';
+  }
+
+  async restore() {
+    const [s, lock] = [this.space, this.lock];
+    if (!s || !lock) return;
+    if (await this.task('Restoring', (on) => backend.restore(s.sketch.folder, lock.profile, on))) {
+      s.pinned = true;
+      this.remember();
+      this.say('Builds now use the pinned versions.');
+    }
+  }
+
+  async pin() {
+    const s = this.space;
+    if (!s || !this.fqbn) return this.ready();
+    const work = { ...this.work(s, this.fqbn), profile: null };
+    if (await this.task('Pinning', async (on) => { this.lock = await backend.pin(work, on); })) {
+      s.pinned = true;
+      this.remember();
+      this.say(`Pinned ${this.versions(this.lock!)}. The versions are in sketch.yaml.`);
+    }
+  }
+
+  async unpin() {
+    const s = this.space;
+    if (!s) return;
+    try {
+      await backend.unpin(s.sketch.folder);
+      s.pinned = false;
+      this.lock = null;
+      this.remember();
+      this.say('Builds use the installed versions again.');
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
   // ---- building and uploading
 
-  private work(s: Space, fqbn: string): Work {
-    return { sketch: s.sketch.folder, fqbn, files: Object.fromEntries(s.sketch.files.map((f) => [f.name, f.text])) };
+  work(s: Space, fqbn: string): Work {
+    return {
+      sketch: s.sketch.folder, fqbn, port: s.port ?? '', speed: s.speeds[s.port ?? ''] ?? null,
+      files: Object.fromEntries(s.sketch.files.map((f) => [f.name, f.text])), profile: s.pinned && this.lock ? this.lock.profile : null,
+    };
+  }
+
+  /** Something long with a progress bar on the button. True when it worked. */
+  async task(phase: string, run: (on: (i: Install) => void) => Promise<unknown>): Promise<boolean> {
+    if (this.phase) return false;
+    this.phase = phase;
+    this.verifyOnly = true;
+    this.action = null;
+    try {
+      await run((i) => {
+        this.progress = i.total ? i.done / i.total : this.progress;
+        this.status = i.total ? `${i.label}, ${(i.done / 1e6).toFixed(0)} of ${(i.total / 1e6).toFixed(0)} MB` : i.label;
+      });
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    } finally {
+      this.phase = null;
+      this.progress = 0;
+    }
   }
 
   private async buildQuietly() {
     const s = this.space;
-    const fqbn = this.board?.fqbn;
-    if (!s || !fqbn || this.phase || !this.buildable.has(fqbn)) return;
+    const fqbn = this.fqbn;
+    if (!s || !fqbn || this.phase || !this.buildable.has(plain(fqbn))) return;
     const edits = this.edits;
     try {
       await backend.compile(this.work(s, fqbn), true, () => {});
@@ -431,13 +900,8 @@ class App {
     }
   }
 
-  private mark(s: Space, p: Problem) {
-    const folder = s.sketch.folder.replaceAll('\\', '/');
-    this.marks = p.diagnostics.map((d) => {
-      const path = d.file.replaceAll('\\', '/');
-      const file = path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path;
-      return { ...d, file };
-    });
+  private mark(s: Space, p: Pick<Problem, 'diagnostics' | 'output'>) {
+    this.marks = p.diagnostics.map((d) => ({ ...d, file: this.inSketch(s, d.file) }));
     this.output = p.output;
   }
 
@@ -452,41 +916,53 @@ class App {
   };
   private verifyOnly = false;
 
-  async run(mode: 'run' | 'verify' | 'upload' = 'run') {
+  /** True when it worked. */
+  async run(mode: Mode = 'run'): Promise<boolean> {
     const s = this.space;
     const board = this.board;
-    if (!s || this.phase) return;
-    if (!board) return this.ready();
-    if (!board.fqbn) return void (this.bar = 'kinds');
+    if (!s || this.phase) return false;
+    if (!board) return this.ready(), false;
+    const fqbn = this.fqbn;
+    if (!fqbn) return (this.bar = 'kinds'), false;
+    const wire = this.wire;
     this.verifyOnly = mode === 'verify';
-    this.rewind = this.hold = null;
+    wire.rewind = wire.hold = null;
+    this.page = null;
     this.marks = [];
     this.progress = 0;
     this.phase = 'Compiling';
     this.say(`Compiling for ${board.name}`);
     clearTimeout(this.buildTimer);
     try {
-      if (!(await this.saveAll())) return;
+      if (!(await this.saveAll())) return false;
       let note = '';
       try {
-        const compiled = await backend.compile(this.work(s, board.fqbn), false, this.step);
-        this.buildable.add(board.fqbn);
+        const compiled = await backend.compile(this.work(s, fqbn), false, this.step);
+        this.buildable.add(plain(fqbn));
+        this.built++;
         const flash = compiled?.sections[0];
         if (flash) note = `${flash.size.toLocaleString('en')} bytes, ${Math.round((100 * flash.size) / flash.max)}% of flash`;
+        if (compiled?.warnings.length) {
+          this.mark(s, { diagnostics: compiled.warnings, output: compiled.warnings.map((w) => `${w.file}:${w.line}: ${w.message}`).join('\n') });
+          note += `, ${compiled.warnings.length} ${compiled.warnings.length === 1 ? 'warning' : 'warnings'}`;
+        }
       } catch (e) {
         const p = problem(e);
-        if (!(board.simulated && p.missing && mode !== 'verify')) return this.refuse(s, p, mode);
-        note = `Your code was not compiled: ${p.missing === 'compiler' ? 'arduino-cli is not installed' : 'support for the Uno is not installed'}.`;
+        if (!(board.simulated && p.missing && mode !== 'verify')) return this.refuse(s, p, mode), false;
+        note = `Your code was not compiled: ${p.missing === 'compiler' ? 'arduino-cli is not installed' : `support for ${board.name} is not installed`}.`;
       }
-      if (mode === 'verify') return this.say(`Compiled: ${note || 'done'}.`);
-      if (!(await this.connect())) return;
-      const done = board.simulated ? await backend.simulate(this.step) : await backend.upload(this.work(s, board.fqbn), this.step);
+      if (mode === 'verify') return this.say(`Compiled: ${note || 'done'}.`), true;
+      if (!(await this.connect())) return false;
+      const done = board.simulated ? await backend.simulate(board.port, this.step) : await backend.upload(this.work(s, fqbn), this.step);
+      wire.baud = done.baud;
       this.say(this.report(done, board, note));
       // The upload is over: the button is free again while the panel grows out of it.
       this.phase = null;
       if (mode === 'run') await this.reveal(s);
+      return true;
     } catch (e) {
       this.fail(e, { label: 'Try again', run: () => void this.run(mode) });
+      return false;
     } finally {
       this.phase = null;
       this.progress = 0;
@@ -495,21 +971,23 @@ class App {
   }
 
   private async reveal(s: Space) {
-    s.tool = s.live ?? (s.open && s.tool !== 'pins' && s.tool !== 'output' ? s.tool : 'serial');
-    const closed = !s.open;
+    if (s.open && (s.live ? s.views.includes(s.live) : s.views.some(isLive))) return;
+    const view = s.live ?? 'serial';
+    if (s.open) return this.show(view);
+    s.views = [view];
     s.open = true;
-    if (closed) await this.morph();
+    await this.morph();
   }
 
   private report(u: Uploaded, board: Board, note: string): string {
-    if (u.simulated) return `Simulated. The board plays a radar demo, whatever the sketch says. ${note.startsWith('Your') ? note : ''}`.trim();
+    if (u.simulated) return `Simulated. The board plays ${board.port === 'Simulator' ? 'a radar demo' : 'a recording'}, whatever the sketch says. ${note.startsWith('Your') ? note : ''}`.trim();
     const wrote = u.written === null ? '' : u.written < u.size ? ` Wrote only the ${(u.written / 1024).toFixed(1)} KB that changed.` : '';
     const repaired = u.repaired ? ' The board held a different program than expected; that was corrected.' : '';
-    return `Uploaded and verified in ${u.seconds.toFixed(1)} s.${wrote}${repaired} Reading ${board.port} at ${this.baud} baud.`;
+    return `Uploaded and verified in ${u.seconds.toFixed(1)} s.${wrote}${repaired} Reading ${board.port} at ${u.baud} baud.`;
   }
 
   /** The build failed: point at the line, or offer what is missing. */
-  private refuse(s: Space, p: Problem, mode: 'run' | 'verify' | 'upload') {
+  private refuse(s: Space, p: Problem, mode: Mode) {
     this.mark(s, p);
     const not = mode === 'verify' ? 'Did not compile.' : 'Not uploaded.';
     const output = p.output ? { label: 'Compiler output', run: () => this.show('output') } : null;
@@ -524,37 +1002,27 @@ class App {
     this.fail(p, p.missing === 'compiler' ? { label: 'Try again', run: () => void this.run(mode) } : output);
   }
 
-  private async install(mode: 'run' | 'verify' | 'upload') {
+  private async install(mode: Mode) {
     const board = this.board;
     if (!board?.fqbn || this.phase) return;
-    const yes = await ask(`Download and install support for ${board.name}? The ESP32 package is several hundred megabytes; the Uno's is much smaller.`, { title: 'Install board support' });
-    if (!yes) return;
-    this.phase = 'Installing';
-    this.verifyOnly = true;
-    try {
-      await backend.install(board.fqbn, (i) => {
-        this.progress = i.total ? i.done / i.total : this.progress;
-        this.say(i.total ? `${i.label}, ${(i.done / 1e6).toFixed(0)} of ${(i.total / 1e6).toFixed(0)} MB` : i.label);
-      });
-    } catch (e) {
-      return this.fail(e, { label: 'Try again', run: () => void this.install(mode) });
-    } finally {
-      this.phase = null;
-      this.progress = 0;
-    }
-    await delay(0);
+    const yes = await this.ask({
+      title: `Install support for ${board.name}?`, text: 'It is downloaded from the board’s maker. The ESP32 package is several hundred megabytes; the Uno’s is much smaller.', choices: ['Install', 'Cancel'],
+    });
+    if (yes !== 'Install') return;
+    if (!(await this.task('Installing', (on) => backend.install(board.fqbn!, on)))) return (this.action = { label: 'Try again', run: () => void this.install(mode) }), undefined;
+    this.installed++;
     await this.run(mode);
   }
 
   async rollBack(id: number) {
-    const s = this.space;
-    const board = this.board;
-    if (!s || !board?.fqbn || this.phase) return;
+    const [s, board, fqbn] = [this.space, this.board, this.fqbn];
+    if (!s || !board || !fqbn || this.phase) return;
     this.verifyOnly = false;
     this.phase = 'Connecting';
     try {
       if (!(await this.connect())) return;
-      const done = await backend.rollBack(this.work(s, board.fqbn), id, this.step);
+      const done = await backend.rollBack(this.work(s, fqbn), id, this.step);
+      this.wire.baud = done.baud;
       this.say(`Went back to an earlier upload. ${this.report(done, board, '')} Your code here is unchanged.`);
     } catch (e) {
       this.fail(e);
@@ -563,6 +1031,43 @@ class App {
       this.progress = 0;
     }
   }
+
+  async exportProgram() {
+    const s = this.space;
+    if (!s || !this.fqbn) return this.ready();
+    const work = this.work(s, this.fqbn);
+    let folder = '';
+    if (await this.task('Exporting', async () => { folder = await backend.export(work); })) this.say(`The compiled program is in ${folder}.`);
+  }
+
+  async uploadWithProgrammer() {
+    const s = this.space;
+    if (!s || !this.fqbn) return this.ready();
+    if (!s.programmer) return (this.page = 'settings'), this.say('Choose your programmer first, under “Programmer”.');
+    const work = this.work(s, this.fqbn);
+    if (await this.task('Uploading', () => backend.program(work, s.programmer))) this.say(`Uploaded with ${s.programmer}. The board’s bootloader may be gone; uploads over USB need it back.`);
+  }
+
+  /** Writes fuses and erases the chip, so it asks every time. */
+  async burnBootloader() {
+    const [s, board, fqbn] = [this.space, this.board, this.fqbn];
+    if (!s || !board || !fqbn) return this.ready();
+    if (!s.programmer) return (this.page = 'settings'), this.say('Choose your programmer first, under “Programmer”.');
+    const yes = await this.ask({
+      title: `Burn the bootloader of ${board.name}?`,
+      text: `This erases the whole chip, sets its fuses and writes a new bootloader through ${s.programmer} on ${board.port}. With the wrong board or a loose wire the chip can become unreachable.`,
+      detail: fqbn, choices: ['Erase and burn', 'Cancel'],
+    });
+    if (yes !== 'Erase and burn') return;
+    if (await this.task('Burning', () => backend.burnBootloader(board.port, fqbn, s.programmer))) this.say('The bootloader was burned.');
+  }
+}
+
+/** The time of day of a moment on the window's clock. */
+export function clock(t: number): string {
+  const d = new Date(performance.timeOrigin + t);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
 }
 
 export const app = new App();

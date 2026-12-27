@@ -1,12 +1,19 @@
 <script lang="ts">
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { app, TOOLS, type Tool } from '../lib/app.svelte';
+  import { app, kindOf, type Mode } from '../lib/app.svelte';
   import { dither } from '../lib/dither';
+  import { dark } from '../lib/look';
   import { clamp } from '../lib/spring';
-  import Icon from './Icon.svelte';
+  import Icon, { type IconName } from './Icon.svelte';
 
   let { run = $bindable() }: { run?: HTMLElement } = $props();
-  const tiles: Tool[] = ['radar', 'plot', 'serial', 'pins'];
+  const tiles = ['radar', 'plot', 'serial', 'pins'] as const;
+  const more: [string, IconName, () => boolean, () => void][] = [
+    ['Panels', 'panels', () => !!space?.open && space.views.some((v) => v.startsWith('ext:')), () => (app.bar = 'panels')],
+    ['Memory', 'memory', () => app.isShown('memory'), () => app.show('memory', true)],
+    ['Libraries and boards', 'packages', () => app.page === 'packages', () => (app.page = app.page === 'packages' ? null : 'packages')],
+    ['Settings', 'settings', () => app.page === 'settings', () => (app.page = app.page === 'settings' ? null : 'settings')],
+  ];
   const win = getCurrentWindow();
   let menu = $state(false);
   let haze: HTMLCanvasElement;
@@ -14,11 +21,20 @@
   let height = $state(innerHeight);
 
   const space = $derived(app.space);
-  const shown = $derived(space?.open ? space.tool : null);
+  const shown = $derived(space?.open ? space.views : []);
+  const icon = (v: string): IconName => (kindOf(v).startsWith('ext:') ? 'panels' : (kindOf(v) as IconName));
+  let naming = $state(false);
+  let name = $state('');
+  function create(e: Event) {
+    e.preventDefault();
+    void app.newFile(name.trim());
+    [naming, name] = [false, ''];
+  }
 
   $effect(() => {
-    const dark = app.tint.map((c) => (c * 0.42) | 0) as typeof app.tint;
-    dither(haze, 228, Math.min(300, height * 0.4), dark, (x, y, _, w, h) =>
+    void app.prefs.theme;
+    const shade = app.tint.map((c) => (dark ? c * 0.42 : 255 - (255 - c) * 0.45) | 0) as typeof app.tint;
+    dither(haze, 228, Math.min(300, height * 0.4), shade, (x, y, _, w, h) =>
       0.62 * Math.max(0, 1 - Math.hypot((x / w - 0.5) * 0.7, 1 - y / h)) ** 2.2);
   });
 
@@ -40,7 +56,7 @@
     };
   });
 
-  function start(mode: 'run' | 'verify' | 'upload') {
+  function start(mode: Mode) {
     menu = false;
     void app.run(mode);
   }
@@ -70,7 +86,7 @@
       <div id="menu" class="pop">
         <button onclick={() => start('verify')}>Verify only</button>
         <button onclick={() => start('upload')}>Upload only</button>
-        <p>{space?.live ? `After upload, opens ${TOOLS[space.live]}` : 'After upload, opens Serial'}</p>
+        <p>{space?.live ? `After upload, opens ${app.title(space.live)}` : 'After upload, opens Serial'}</p>
       </div>
     {/if}
   </div>
@@ -81,8 +97,11 @@
   </div>
 
   <div id="tiles">
-    {#each tiles as tool (tool)}
-      <button title={TOOLS[tool]} aria-label={TOOLS[tool]} aria-pressed={shown === tool} onclick={() => app.show(tool, true)}><Icon name={tool as 'radar'} /></button>
+    {#each tiles as v (v)}
+      <button title={app.title(v)} aria-label={app.title(v)} aria-pressed={!app.page && shown.includes(v)} onclick={() => app.show(v, true)}><Icon name={v} /></button>
+    {/each}
+    {#each more as [name, icon, on, act] (name)}
+      <button title={name} aria-label={name} aria-pressed={on()} onclick={act}><Icon name={icon} /></button>
     {/each}
   </div>
 
@@ -90,13 +109,16 @@
     <div id="space">
       <h2>{space?.sketch.name ?? ''}</h2>
       {#each space?.sketch.files ?? [] as file (file.name)}
-        <button class={["tab", { on: space?.file === file.name }]} onclick={() => app.pickFile(file.name)}><Icon name="file" /><span>{file.name}</span></button>
+        <button class={["tab", { on: !app.page && !app.outside && space?.file === file.name }]} onclick={() => app.pickFile(file.name)}><Icon name="file" /><span>{file.name}</span></button>
       {/each}
-      <hr />
-      <button class="tab" onclick={() => (app.bar = 'commands')}><Icon name="plus" /><span>New tab</span></button>
-      {#if shown}
-        <div class="tab on"><Icon name={shown} /><span>{TOOLS[shown]}</span><button class="ic" aria-label="Close {TOOLS[shown]}" onclick={() => app.close()}><Icon name="close" /></button></div>
-      {/if}
+      {#if naming}
+        <!-- svelte-ignore a11y_autofocus -->
+        <form onsubmit={create}><input bind:value={name} autofocus placeholder="motor.h" aria-label="Name of the new file" autocomplete="off" spellcheck="false" onblur={() => (naming = false)} onkeydown={(e) => { if (e.key === 'Escape') naming = false; }} /></form>
+      {:else}<button class="tab" onclick={() => (naming = true)}><Icon name="plus" /><span>New file</span></button>{/if}
+      {#if shown.length}<hr />{/if}
+      {#each shown as v (v)}
+        <div class="tab on"><Icon name={icon(v)} /><span>{app.title(v)}</span><button class="ic" aria-label="Close {app.title(v)}" onclick={() => app.close(v)}><Icon name="close" /></button></div>
+      {/each}
     </div>
   {/key}
 
@@ -116,21 +138,21 @@
   #haze { position: absolute; left: 0; bottom: 0; z-index: -1; pointer-events: none; }
   #win { display: flex; align-items: center; gap: 8px; padding: 0 0 2px 4px; }
   #win .ic { margin-left: auto; }
-  .light { position: relative; width: 12px; height: 12px; border-radius: 50%; background: #ffffff2b; transition: background .15s; }
+  .light { position: relative; width: 12px; height: 12px; border-radius: 50%; background: rgb(var(--a) / .17); transition: background .15s; }
   .light::after { content: ''; position: absolute; inset: -6px -4px; }
   #win:hover .close { background: #ff5f57; } #win:hover .low { background: #febc2e; } #win:hover .full { background: #28c840; }
   #addr { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 11px; border-radius: 10px; background: var(--lift); text-align: left; white-space: nowrap; transition: background .15s; flex: none; }
-  #addr:hover { background: #ffffff1d; }
+  #addr:hover { background: rgb(var(--a) / .11); }
   #addr b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
   #addr span { margin-left: auto; color: var(--soft); }
   #addr i { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--tint); }
   #addr.off i { background: none; box-shadow: inset 0 0 0 1.5px var(--dim); }
   #runbox { position: relative; display: flex; height: 40px; flex: none; }
-  #run { position: relative; flex: 1; overflow: hidden; border-radius: 10px 0 0 10px; background: var(--ink); color: #000; font-weight: 600; font-size: 14px; transition: background .3s, color .3s; }
+  #run { position: relative; flex: 1; overflow: hidden; border-radius: 10px 0 0 10px; background: var(--ink); color: var(--back); font-weight: 600; font-size: 14px; transition: background .3s, color .3s; }
   #run canvas { position: absolute; left: 0; top: 0; }
   #run span { position: relative; border-radius: 6px; padding: 3px 9px; }
-  #more { width: 36px; border-radius: 0 10px 10px 0; background: var(--ink); color: #000; border-left: 1px solid #0003; display: grid; place-items: center; transition: background .3s, color .3s; }
-  .busy :is(#run, #more), .busy #run span { background: #1c1c1f; color: var(--ink); }
+  #more { width: 36px; border-radius: 0 10px 10px 0; background: var(--ink); color: var(--back); border-left: 1px solid rgb(from var(--back) r g b / .2); display: grid; place-items: center; transition: background .3s, color .3s; }
+  .busy :is(#run, #more), .busy #run span { background: var(--pop); color: var(--ink); }
   #menu { position: absolute; z-index: 30; top: 46px; left: 0; right: 0; padding: 5px; }
   #menu button { display: block; width: 100%; text-align: left; padding: 9px 12px; border-radius: 8px; }
   #menu button:hover { background: var(--lift); }
@@ -140,20 +162,21 @@
   #status button { margin-top: 8px; color: var(--ink); }
   #tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; flex: none; }
   #tiles button { height: 44px; border-radius: 10px; background: var(--lift); display: grid; place-items: center; color: var(--soft); transition: background .15s, color .15s, box-shadow .2s; }
-  #tiles button:hover { background: #ffffff1d; }
-  #tiles [aria-pressed='true'] { color: var(--ink); background: #ffffff22; box-shadow: inset 0 0 0 1px #ffffff2e; }
+  #tiles button:hover { background: rgb(var(--a) / .11); }
+  #tiles [aria-pressed='true'] { color: var(--ink); background: rgb(var(--a) / .13); box-shadow: inset 0 0 0 1px rgb(var(--a) / .18); }
   #space { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden auto; scrollbar-width: none; animation: arrive .38s var(--ease); }
   @keyframes arrive { from { transform: translateX(28px); opacity: 0; } }
   h2 { font-size: 13px; font-weight: 500; color: var(--soft); padding: 8px 8px 6px; }
   .tab { display: flex; flex: none; align-items: center; gap: 10px; height: 36px; width: 100%; padding: 0 6px 0 9px; border-radius: 10px; text-align: left; color: var(--soft); transition: background .15s, color .15s; }
   .tab:hover { background: var(--lift); }
-  .tab.on { background: var(--lifted); color: var(--ink); box-shadow: 0 1px 3px #0008; }
+  .tab.on { background: var(--lifted); color: var(--ink); box-shadow: 0 1px 3px #0004; }
   .tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab .ic { margin-left: auto; width: 24px; height: 24px; }
+  form { flex: none; } form input { width: 100%; height: 36px; padding: 0 12px; border: 0; outline: 0; border-radius: 10px; background: var(--lift); color: var(--ink); font: inherit; box-shadow: 0 0 0 1px var(--tint) inset; }
   hr { flex: none; width: calc(100% - 16px); height: 1px; border: 0; background: var(--line); margin: 7px 8px; }
-  #dock { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 3px; border-radius: 11px; background: #000c; }
+  #dock { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 3px; border-radius: 11px; background: rgb(from var(--back) r g b / .8); }
   #dock div { display: flex; overflow: auto hidden; scrollbar-width: none; }
   .dot { width: 26px; height: 30px; flex: none; display: grid; place-items: center; }
-  .dot::before { content: ''; width: 8px; height: 8px; border-radius: 8px; background: #fff4; transition: width .35s var(--ease), background .3s; }
+  .dot::before { content: ''; width: 8px; height: 8px; border-radius: 8px; background: rgb(var(--a) / .27); transition: width .35s var(--ease), background .3s; }
   .dot[aria-pressed='true']::before { width: 18px; background: var(--tint); }
 </style>

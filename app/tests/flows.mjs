@@ -2,15 +2,55 @@
 // Covers what needs a compiler or a board. Run `npx vite build` first, then:
 //   node tests/flows.mjs [folder for screenshots]
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { preview } from 'vite';
 
 const shots = process.argv[2];
 if (shots) mkdirSync(shots, { recursive: true });
 
+// Panels are served as app/src-tauri/src/panels.rs does it, with the same policy.
+const root = (path) => fileURLToPath(new URL(`../${path}`, import.meta.url));
+const POLICY = readFileSync(root('src-tauri/src/panels.rs'), 'utf8').match(/const POLICY: &str = "([^"]+)"/)[1].replace(/\\\s*\n\s*/g, '');
+const own = ['gauges', 'orientation', 'map', 'matrix', 'heatmap', 'table', 'controls'].map((id) => [id, root(`panels/${id}`), true]);
+const added = [['radar-example', root('../examples/panels/radar'), false], ['plot-example', root('../examples/panels/plot'), false]];
+const panels = [...own, ...added].map(([id, folder, built_in]) => {
+  const m = JSON.parse(readFileSync(`${folder}/panel.json`, 'utf8'));
+  return { inputs: [], settings: [], permissions: [], ...m, inputs: (m.inputs ?? []).map((i) => ({ optional: false, ...i })), id, built_in, allowed: built_in ? (m.permissions ?? []) : [], folder: built_in ? null : folder };
+});
+const strange = (id, permissions = []) => ({ id, name: id, version: '1.0.0', about: '', inputs: [], settings: [], permissions, built_in: false, allowed: [], folder: '/x' });
+panels.push(strange('escape', ['send']), strange('loop'));
+const PAGES = {
+  // Tries everything that a panel must not be able to do.
+  escape: `export default async function (panel) {
+    const out = {};
+    const attempt = async (name, f) => { try { out[name] = String(await f()); } catch (e) { out[name] = 'refused'; } };
+    await attempt('tauri', () => window.__TAURI_INTERNALS__ ? 'open' : 'refused');
+    await attempt('ipc', () => fetch('http://ipc.localhost/hello', { method: 'POST' }).then(() => 'open'));
+    await attempt('net', () => fetch('http://localhost:4181/').then(() => 'open'));
+    await attempt('image', () => new Promise((yes, no) => { const i = new Image(); i.onload = () => yes('open'); i.onerror = no; i.src = 'http://localhost:4181/pixel.png'; }));
+    await attempt('parent', () => parent.document.title);
+    await attempt('storage', () => localStorage.length);
+    await attempt('window', () => window.open('about:blank') ? 'open' : 'refused');
+    await attempt('leave', () => { top.location.href = 'about:blank'; return 'open'; });
+    await attempt('eval', () => (0, eval)('"open"'));
+    panel.root.append(panel.el('pre', { id: 'out' }, JSON.stringify(out)), panel.el('button', { id: 'send', onclick: () => { for (let i = 0; i < 100; i++) panel.send('n' + i + '\\n'); } }, 'Send'));
+  }`,
+  loop: `export default function (panel) { setTimeout(() => { for (;;); }, 300); }`,
+};
+async function servePanel(route) {
+  const [id, ...rest] = new URL(route.request().url()).pathname.slice(1).split('/');
+  const file = rest.join('/');
+  const from = id === 'shared' ? root('panels/shared') : [...own, ...added].find((p) => p[0] === id)?.[1];
+  const path = file ? from && `${from}/${file}` : root('panels/shared/page.html');
+  const body = PAGES[id] && file === 'panel.js' ? PAGES[id] : path && existsSync(path) ? readFileSync(path) : null;
+  const type = { js: 'text/javascript', css: 'text/css', woff2: 'font/woff2' }[file.split('.').pop()] ?? 'text/html';
+  await route.fulfill({ status: body === null ? 404 : 200, body: body ?? '', headers: { 'content-type': type, 'content-security-policy': POLICY, 'access-control-allow-origin': '*' } });
+}
+
 /** Runs in the page before the app: the same commands as app/src-tauri/src/lib.rs, answered from `window.bench`. */
-function fake() {
+function fake(panels) {
   const callbacks = new Map();
   let ids = 0;
   const sender = (mark) => {
@@ -22,7 +62,7 @@ function fake() {
   const quiet = { text: '', readings: [], format: null, unclear: [], bad: 0, lost: 0, state: null };
   const fail = (o) => { throw { message: '', fix: null, diagnostics: [], output: '', missing: null, ...o }; };
   const b = (window.bench = {
-    calls: [], disk: {}, answer: true, send: null, broken: false, installed: true, readOnly: false, ports: [
+    calls: [], disk: {}, answer: true, send: null, broken: false, installed: true, lock: null, ui: null, panels, crash: null, readOnly: false, ports: [
       { port: 'COM3', fqbn: 'arduino:avr:uno', name: 'Arduino Uno', simulated: false },
       { port: 'COM5', fqbn: null, name: 'USB Serial', simulated: false },
     ],
@@ -36,27 +76,47 @@ function fake() {
     for (const phase of phases) for (let i = 0; i <= 5; i++) { on({ phase, part: i / 5 }); await wait(16); }
   };
   const commands = {
-    hello: () => ({ ui: null, known: [['arduino:avr:uno', 'Arduino Uno'], ['esp32:esp32:esp32', 'ESP32']] }),
+    hello: () => ({ ui: JSON.parse(sessionStorage.ui ?? 'null'), known: [['arduino:avr:uno', 'Arduino Uno'], ['esp32:esp32:esp32', 'ESP32']], warnings: '', board_lists: [] }),
+    remember: ({ ui }) => { sessionStorage.ui = JSON.stringify(ui); },
+    panels: () => b.panels, panel_stamp: () => b.stamp ?? 1, library_panels: () => (b.brings ? [['RadarKit', '/lib/RadarKit']] : []), add_panel: () => 'plot-example',
+    allow_panel: ({ id, permission }) => { b.panels = b.panels.map((p) => (p.id === id ? { ...p, allowed: [permission] } : p)); },
+    remove_panel: ({ id }) => { b.panels = b.panels.filter((p) => p.id !== id); },
+    all_boards: () => [['esp32:esp32:esp32c6', 'ESP32C6 Dev Module']], pinned: () => b.lock, pop_out: ({ query }) => { b.popped = query; },
+    pin: () => (b.lock = { profile: 'pinned', fqbn: 'arduino:avr:uno', platforms: [{ name: 'arduino:avr', version: '1.8.8', from: '' }], libraries: [{ name: 'Servo', version: '1.3.0', from: '' }] }),
+    unpin: () => { b.lock = null; }, restore: () => null, set_warnings: () => null, program_path: () => 'C:\\Apps\\BenchIDE.exe',
+    board_details: ({ fqbn }) => ({ name: 'Arduino Uno', options: [{ id: 'cpu', label: 'Processor', values: [['a', 'New Bootloader', true], ['b', 'Old Bootloader', false]] }], programmers: [['usbasp', 'USBasp'], ['isp', 'Arduino as ISP']], fqbn }),
+    libraries: ({ words }) => [{ id: 'Servo', name: 'Servo', author: 'Arduino', about: 'Controls <b>servo</b> motors.', website: '', installed: '1.2.2', versions: ['1.3.0', '1.2.2'], fits: true, size: 60000 },
+      { id: 'RadarKit', name: 'RadarKit', author: 'Somebody', about: 'Draws radars.', website: '', installed: '', versions: ['2.0.0'], fits: false, size: 9000 }].filter((p) => p.name.toLowerCase().includes(words.toLowerCase())),
+    board_packages: () => [{ id: 'esp32:esp32', name: 'esp32', author: 'Espressif', about: 'ESP32 boards', website: '', installed: '', versions: ['3.3.4'], fits: true, size: 0 }],
+    dependencies: () => [{ name: 'RadarKit', needed: '2.0.0', installed: '' }, { name: 'Servo', needed: '1.3.0', installed: '1.2.2' }],
+    change: async ({ change, onStep }) => { const on = sender(onStep); on({ label: 'Downloading', done: 1, total: 2 }); await wait(30); if (change.id === 'RadarKit') b.brings = true; },
+    examples: () => [{ library: 'Servo', name: 'Sweep', path: '/lib/Servo/examples/Sweep' }, { library: '', name: 'Blink', path: '/ex/Blink' }], copy_example: () => ({ folder: 'C:\\Sketches\\Sweep', name: 'Sweep', files: [{ name: 'Sweep.ino', text: '// sweep\n' }] }),
+    add_list: () => null, export: () => 'C:\\Sketches\\radar\\build', program: () => null, burn_bootloader: () => null, start_language: () => false,
+    memory: () => ({ symbols: [{ name: 'loop', from: 'radar.ino', flash: 900, ram: 0 }, { name: 'servos', from: 'Servo', flash: 0, ram: 36 }], sources: [['radar.ino', 2100, 9], ['Servo', 1400, 36], ['Arduino core', 1700, 180]] }),
+    decode_crash: () => b.crash, read_source: ({ path }) => `// ${path}\n`, add_file: ({ name }) => { b.disk[name] = ''; const s = sketch(); s.files.push({ name, text: '' }); return s; },
+    open_assistant: ({ onCall }) => { b.call = sender(onCall); }, close_assistant: () => { b.call = null; }, answer_assistant: (a) => { (b.answers ??= {})[a.id] = a; },
+    record: () => null, stop_recording: () => null, save_text: ({ text }) => { b.saved = text; }, tile: async () => new Promise((done) => { const c = document.createElement('canvas'); c.width = c.height = 256; c.getContext('2d').fillRect(0, 0, 128, 128); c.toBlob(async (b) => done(await b.arrayBuffer())); }),
     boards: () => [...b.ports, { port: 'Simulator', fqbn: 'arduino:avr:uno', name: 'Simulated Uno', simulated: true }],
     open_example: sketch, open_sketch: sketch,
-    remember: () => null, disconnect: () => { b.send = null; }, send: () => null, builds: () => [{ id: 1, time: 1, board: 'arduino:avr:uno@COM3' }],
+    disconnect: () => { b.send = null; }, send: () => null, builds: () => [{ id: 1, time: 1, board: 'arduino:avr:uno@COM3' }],
     pick_board: ({ port, fqbn }) => { b.ports = b.ports.map((p) => (p.port === port ? { ...p, fqbn, name: 'ESP32' } : p)); },
     save_file: ({ name, text }) => { if (b.readOnly) fail({ message: `${name} was not saved: Access is denied.` }); b.disk[name] = text; },
-    connect: ({ onBatch }) => { b.send = sender(onBatch); return 115200; },
+    connect: ({ onBatch, port, speed }) => { const to = sender(onBatch); (b.sends ??= {})[port] = to; b.send = to; return speed ?? 115200; },
     compile: async ({ onStep, background }) => {
       if (!background) await steps(sender(onStep), ['Compiling']);
       if (!b.installed) fail({ message: 'Support for arduino:avr is not installed.', missing: 'platform' });
       if (b.broken) fail({ message: 'The sketch has errors.', output: 'motor.h:66: error', diagnostics: [{ error: true, message: "expected ';' before '}' token <img src=x onerror=window.pwned=1>", file: 'C:\\Sketches\\radar\\motor.h', line: 65, column: 12 }] });
       return { sections: [{ name: 'text', size: 5214, max: 32256 }], warnings: [], reused: false };
     },
-    upload: async ({ onStep }) => { await steps(sender(onStep), ['Connecting', 'Comparing', 'Writing', 'Verifying']); return { board: 'ATmega328P', size: 5214, written: 256, repaired: 0, seconds: 1.4, simulated: false }; },
-    roll_back: async ({ onStep }) => { await steps(sender(onStep), ['Writing']); return { board: 'ATmega328P', size: 5000, written: 512, repaired: 0, seconds: 1, simulated: false }; },
+    upload: async ({ onStep }) => { await steps(sender(onStep), ['Connecting', 'Comparing', 'Writing', 'Verifying']); return { board: 'ATmega328P', size: 5214, written: 256, repaired: 0, seconds: 1.4, baud: 57600, simulated: false }; },
+    roll_back: async ({ onStep }) => { await steps(sender(onStep), ['Writing']); return { board: 'ATmega328P', size: 5000, written: 512, repaired: 0, seconds: 1, baud: 57600, simulated: false }; },
     install: async ({ onStep }) => { const on = sender(onStep); for (let i = 0; i <= 4; i++) { on({ label: 'Downloading arduino:avr', done: i * 1e7, total: 4e7 }); await wait(30); } b.installed = true; },
-    'plugin:dialog|message': () => (b.answer ? 'Yes' : 'No'), 'plugin:event|listen': () => 1,
+    'plugin:event|listen': () => 1, 'plugin:dialog|save': () => 'C:\\out.txt',
   };
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
     transformCallback: (f) => { callbacks.set(++ids, f); return ids; },
+    convertFileSrc: (path, protocol) => `http://${protocol}.localhost/${path}`,
     unregisterCallback: (id) => callbacks.delete(id),
     invoke: async (name, args = {}) => {
       const plain = JSON.parse(JSON.stringify(args, (_, v) => (typeof v?.id === 'number' && 'onmessage' in v ? `__CHANNEL__:${v.id}` : v)));
@@ -67,15 +127,27 @@ function fake() {
   };
 }
 
-const server = await preview({ preview: { port: 4181 }, logLevel: 'silent' });
-const browser = await chromium.launch();
+const server = await preview({ preview: { port: Number(process.env.PORT ?? 4181) }, logLevel: 'silent' });
+// The app asks its browser for the same: a panel of another site gets a process of its own.
+const browser = await chromium.launch({ args: ['--site-per-process'] });
 const failed = [];
+const wanted = process.argv[3];
+const free = Array.from({ length: 4 }, () => Promise.resolve());
+/** Four pages at a time: more would only slow each other down. */
 async function check(name, test) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  if (wanted && !name.includes(wanted)) return;
+  const slot = free.shift();
+  let done;
+  free.push(new Promise((f) => (done = f)));
+  await slot;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   try {
-    await page.addInitScript(fake);
+    await page.route('http://panel.localhost/**', servePanel);
+    await page.addInitScript(fake, panels);
     await page.goto('http://localhost:4181');
     await page.locator('#status', { hasText: 'Ready' }).waitFor({ timeout: 8000 });
     await test(page);
@@ -83,15 +155,30 @@ async function check(name, test) {
     console.log(`ok    ${name}`);
   } catch (e) {
     failed.push(name);
-    console.log(`FAIL  ${name}\n      ${e.message.slice(0, 600)} ${errors}`);
-    if (shots) await page.screenshot({ path: `${shots}/failed-${failed.length}.png` });
+    console.log(`FAIL  ${name}\n      ${e.message.slice(0, 900)} ${errors}`);
+    if (shots) await page.screenshot({ path: `${shots}/failed-${failed.length}.png` }).catch(() => {});
   }
-  await page.close();
+  await context.close();
+  done();
 }
 const says = (page, text) => page.locator('#status', { hasText: text }).waitFor({ timeout: 6000 });
 const shot = (page, name) => shots && page.screenshot({ path: `${shots}/${name}.png` });
 const batch = (page, part) => page.evaluate((p) => window.bench.batch(p), part);
 const bench = (page, change) => page.evaluate((c) => Object.assign(window.bench, c), change);
+const answer = (page, choice) => page.locator('.ask button', { hasText: choice }).first().click();
+/** Sends one kind of data again and again, like a board. `value` is code for the fields at `t`. */
+const stream = (page, fields, port = 'COM3') => page.evaluate(([code, port]) => {
+  const make = new Function('t', `return ${code}`);
+  let t = 0;
+  setInterval(() => { const f = make((t += 40)); window.bench.sends[port]({ text: `${Object.entries(f).map(([k, v]) => `${k}:${v}`).join(',')}\n`, readings: [{ t, fields: Object.entries(f).map(([name, value]) => ({ name, value })) }], format: null, unclear: [], bad: 0, lost: 0, state: null }); }, 40);
+}, [fields, port]);
+const connected = (page) => page.waitForFunction(() => window.bench.send);
+/** What is inside a panel's frame. */
+const inside = (page, id) => page.frameLocator(`iframe[src*="/${id}/"]`);
+async function openPanel(page, name) {
+  await page.click('#tiles [aria-label=Panels]');
+  await page.locator('#list button', { hasText: name }).first().click();
+}
 const calls = (page, name) => page.evaluate((n) => window.bench.calls.filter((c) => c[0] === n).map((c) => c[1]), name);
 
 await Promise.all([
@@ -111,20 +198,21 @@ await Promise.all([
     await page.waitForFunction(() => window.bench.disk['motor.h']?.includes('delay(30);'));
   }),
   check('board support is installed only after a yes, then Run goes on', async (page) => {
-    await bench(page, { installed: false, answer: false });
+    await bench(page, { installed: false });
     await page.click('#run');
     await page.click('text=Install it');
-    await page.waitForTimeout(200);
+    await page.keyboard.press('Enter'); // the refusal has the focus
+    await page.locator('.ask').waitFor({ state: 'detached' });
     assert.equal((await calls(page, 'install')).length, 0);
-    await bench(page, { answer: true });
     await page.click('text=Install it');
+    await answer(page, 'Install');
     await says(page, 'of 40 MB');
-    await says(page, 'Uploaded and verified in 1.4 s. Wrote only the 0.3 KB that changed.');
+    await says(page, 'Uploaded and verified in 1.4 s. Wrote only the 0.3 KB that changed. Reading COM3 at 57600 baud.');
   }),
   check('a board with a shared USB chip is asked about, not guessed', async (page) => {
     await page.click('#addr');
     await page.locator('#list button', { hasText: 'USB Serial' }).click();
-    await page.locator('#list button', { hasText: 'ESP32' }).click();
+    await page.locator('#list button', { hasText: /^ESP32$/ }).click();
     await page.locator('#addr', { hasText: 'ESP32' }).waitFor();
     assert.deepEqual(await calls(page, 'pick_board'), [{ port: 'COM5', fqbn: 'esp32:esp32:esp32' }]);
   }),
@@ -135,8 +223,8 @@ await Promise.all([
       let t = 0;
       setInterval(() => window.bench.batch({ text: `temp:${20 + Math.sin(t / 900)}\n`, readings: [{ t: (t += 50), fields: [{ name: 'temp', value: 20 + Math.sin(t / 900) }] }], format: t === 50 ? ['labels', 'plot'] : null }), 50);
     });
-    await page.click('text=Open Plot');
-    await page.locator('#legend', { hasText: 'temp' }).waitFor();
+    await page.click('.offer >> text=Open Plot');
+    await page.locator('.legend', { hasText: 'temp' }).waitFor();
     await page.waitForTimeout(3000);
     await shot(page, 'plot');
     const saved = (await calls(page, 'remember')).at(-1).ui.spaces[0];
@@ -158,7 +246,7 @@ await Promise.all([
     assert.equal(await page.evaluate(() => window.pwned), undefined);
     await page.fill('form input', 'go');
     await page.press('form input', 'Enter');
-    assert.deepEqual(await calls(page, 'send'), [{ text: 'go\n' }]);
+    assert.deepEqual(await calls(page, 'send'), [{ port: 'COM3', text: 'go\n' }]);
     const ports = await page.evaluate(() => window.bench.ports);
     await bench(page, { ports: [] });
     await batch(page, { state: { is: 'closed', why: 'COM3 was unplugged.' } });
@@ -203,10 +291,276 @@ await Promise.all([
     await page.waitForTimeout(700);
     assert.equal(await left(), -228);
   }),
+  check('every built-in panel draws, and a mapping by hand reaches it', async (page) => {
+    await page.click('#tiles [aria-label=Serial]');
+    await connected(page);
+    await stream(page, '({ lat: 52.5 + t / 1e6, lon: 13.4 + t / 1e6, roll: 20 * Math.sin(t / 900), pitch: 10 * Math.cos(t / 700), yaw: t / 50 % 360, ...Object.fromEntries(Array.from({ length: 16 }, (_, i) => ["c" + i, 20 + 5 * Math.sin(t / 500 + i)])) })');
+    await page.waitForTimeout(1500);
+    for (const [name, id, shows] of [['Gauges', 'gauges', /roll/], ['Table', 'table', /pitch/], ['3D', 'orientation', null], ['Heatmap', 'heatmap', null], ['LED matrix', 'matrix', null], ['Controls', 'controls', /Speed/]]) {
+      await openPanel(page, name);
+      await page.locator(`iframe.ready[src*="/${id}/"]`).waitFor();
+      if (shows) await inside(page, id).locator('body', { hasText: shows }).waitFor();
+      await page.waitForTimeout(700);
+      await shot(page, `panel-${id}`);
+      assert.equal(await page.locator('button.trouble').count(), 0, `${id}: ${await page.locator('button.trouble').allInnerTexts()}`);
+      await page.click(`section:has(iframe[src*="/${id}/"]) .close`);
+    }
+    await openPanel(page, 'Radar example');
+    await page.locator('.trouble', { hasText: 'Which value is angle and distance?' }).waitFor();
+    await page.click('section:has(iframe) [aria-label="Values and settings"]');
+    await page.locator('.fields label', { hasText: 'Angle' }).locator('select').selectOption('yaw');
+    await page.locator('.fields label', { hasText: 'Distance' }).locator('select').selectOption('c1');
+    await inside(page, 'radar-example').locator('text=/\\d cm/').waitFor();
+    const saved = (await calls(page, 'remember')).at(-1).ui.spaces[0];
+    assert.deepEqual(saved.fields['ext:radar-example'], { angle: 'yaw', distance: 'c1' });
+  }),
+  check('data with known names offers its panel; a map is loaded only after a yes', async (page) => {
+    await page.click('#tiles [aria-label=Serial]');
+    await connected(page);
+    await stream(page, '({ lat: 52.5 + t / 1e6, lon: 13.4 })');
+    await batch(page, { format: ['labels', 'plot'] });
+    await page.click('.offer >> text=Open GPS map');
+    await page.locator('.ask', { hasText: 'openstreetmap.org' }).waitFor();
+    assert.equal((await calls(page, 'tile')).length, 0);
+    await answer(page, 'Allow');
+    await page.waitForFunction(() => window.bench.calls.some((c) => c[0] === 'tile'));
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('.ask').count(), 0);
+  }),
+  check('a panel cannot reach the app, the network or the page around it', async (page) => {
+    await page.click('#tiles [aria-label=Serial]');
+    await openPanel(page, 'escape');
+    const out = JSON.parse(await inside(page, 'escape').locator('#out').innerText());
+    assert.deepEqual(out, { tauri: 'refused', ipc: 'refused', net: 'refused', image: 'refused', parent: 'refused', storage: 'refused', window: 'refused', leave: out.leave, eval: 'refused' });
+    assert.match(page.url(), /4181/);
+    // Sending needs a yes, once, and is limited.
+    await inside(page, 'escape').locator('#send').click();
+    await answer(page, 'Refuse');
+    await page.waitForTimeout(200);
+    assert.equal((await calls(page, 'send')).length, 0);
+    await page.click('section:has(iframe) .close');
+    await openPanel(page, 'escape');
+    await inside(page, 'escape').locator('#send').click();
+    await answer(page, 'Allow');
+    await page.waitForFunction(() => window.bench.calls.some((c) => c[0] === 'send'));
+    await page.waitForTimeout(300);
+    const sent = await calls(page, 'send');
+    assert.equal(sent.length, 25);
+    assert.equal(sent[0].port, 'COM3');
+    assert.equal(await page.evaluate(() => window.bench.calls.filter((c) => c[0] === 'allow_panel').length), 1);
+  }),
+  check('an endless loop in a panel is stopped and the window goes on', async (page) => {
+    await page.click('#tiles [aria-label=Serial]');
+    await openPanel(page, 'loop');
+    await page.locator('iframe.ready').waitFor();
+    await page.waitForTimeout(800);
+    const answered = Date.now();
+    await page.evaluate(() => 1);
+    assert.ok(Date.now() - answered < 500, 'the window hangs with the panel');
+    await page.locator('.note', { hasText: 'stopped answering' }).waitFor({ timeout: 9000 });
+  }),
+  check('several views share the window, keep their sizes and come back', async (page) => {
+    await page.click('#tiles [aria-label=Serial]');
+    await connected(page);
+    await stream(page, '({ angle: 15 + Math.abs((t / 40) % 300 - 150), distance: 20 + 10 * Math.sin(t / 800) })');
+    await page.click('#tiles [aria-label=Radar]');
+    await page.click('#tiles [aria-label=Plot]');
+    const order = () => page.locator('.stack section').evaluateAll((e) => e.map((x) => x.getAttribute('aria-label')));
+    assert.deepEqual(await order(), ['Radar', 'Plot', 'Serial']);
+    const grip = await page.locator('.grip').first().boundingBox();
+    const tall = () => page.locator('section[aria-label=Radar]').evaluate((e) => e.clientHeight);
+    const before = await tall();
+    await page.mouse.move(grip.x + 100, grip.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 100, grip.y + 94, { steps: 4 });
+    await page.mouse.up();
+    assert.ok(Math.abs((await tall()) - before - 90) < 4);
+    await page.waitForTimeout(2500);
+    await shot(page, 'three-views');
+    const after = await tall();
+    await page.reload();
+    await page.locator('section[aria-label=Radar]').waitFor();
+    assert.deepEqual(await order(), ['Radar', 'Plot', 'Serial']);
+    assert.ok(Math.abs((await tall()) - after) < 2);
+  }),
+  check('another board is read beside the first', async (page) => {
+    await page.click('#tiles [aria-label=Serial]');
+    await connected(page);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('serial of com5');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.bench.sends?.COM5);
+    await page.evaluate(() => { const o = { readings: [], format: null, unclear: [], bad: 0, lost: 0, state: null }; window.bench.sends.COM5({ ...o, text: 'five\n' }); window.bench.sends.COM3({ ...o, text: 'three\n' }); });
+    await page.locator('section[aria-label="Serial, COM5"] pre', { hasText: 'five' }).waitFor();
+    assert.equal((await page.locator('section[aria-label=Serial] pre').innerText()).trim(), 'three');
+    await page.click('section[aria-label="Serial, COM5"] .close');
+    await page.waitForFunction(() => window.bench.calls.some((c) => c[0] === 'disconnect'));
+    assert.deepEqual(await calls(page, 'disconnect'), [{ port: 'COM5' }]);
+  }),
+  check('a view in its own window gets the data, and its text goes through the main window', async (page) => {
+    await page.click('#tiles [aria-label=Serial]');
+    await connected(page);
+    await batch(page, { text: 'before\n' });
+    await page.click('section[aria-label=Serial] .out');
+    await page.waitForFunction(() => window.bench.popped);
+    const query = await page.evaluate(() => window.bench.popped);
+    const other = await page.context().newPage();
+    await other.addInitScript(fake, panels);
+    await other.goto(`http://localhost:4181/?${query}`);
+    await other.locator('pre', { hasText: 'before' }).waitFor();
+    await batch(page, { text: 'after\n' });
+    await other.locator('pre', { hasText: 'after' }).waitFor();
+    await other.fill('form input', 'hi');
+    await other.press('form input', 'Enter');
+    await page.waitForFunction(() => window.bench.calls.some((c) => c[0] === 'send'));
+    assert.deepEqual(await calls(page, 'send'), [{ port: 'COM3', text: 'hi\n' }]);
+    assert.equal((await calls(other, 'connect')).length, 0);
+    assert.equal((await calls(page, 'disconnect')).length, 0);
+    await other.close({ runBeforeUnload: false });
+  }),
+  check('Serial can be searched, filtered, paused and given times; the speed can be set by hand', async (page) => {
+    await page.click('#tiles [aria-label=Serial]');
+    await connected(page);
+    await batch(page, { text: 'alpha 1\nbeta 2\nalpha 3\n~pins 13=1 \n' });
+    const text = () => page.locator('section pre').innerText();
+    await page.locator('section pre', { hasText: 'alpha 3' }).waitFor();
+    assert.doesNotMatch(await text(), /~pins/);
+    await page.fill('.find', 'ALPHA');
+    await page.locator('.hits', { hasText: '2' }).waitFor();
+    assert.equal((await text()).trim(), 'alpha 1\nalpha 3');
+    await page.click('text=Filter');
+    await page.waitForFunction(() => document.querySelector('section pre').textContent.includes('beta'));
+    await page.fill('.find', '');
+    await page.click('text=Pause');
+    await batch(page, { text: 'gamma\n' });
+    await page.waitForTimeout(200);
+    assert.doesNotMatch(await text(), /gamma/);
+    await page.click('text=Latest');
+    await page.click('[aria-label="More for Serial"]');
+    await page.click('text=Show times');
+    await page.waitForFunction(() => /^\d\d:\d\d:\d\d\.\d{3} {2}alpha 1/.test(document.querySelector('section pre').textContent) && document.querySelector('section pre').textContent.includes('gamma'));
+    await shot(page, 'serial');
+    await page.click('[aria-label="More for Serial"]');
+    await page.click('text=Save as a file');
+    await page.waitForFunction(() => window.bench.saved?.includes('beta 2'));
+    await page.locator('[aria-label=Speed]').selectOption('9600');
+    await page.waitForFunction(() => window.bench.calls.filter((c) => c[0] === 'connect').length === 2);
+    assert.equal((await calls(page, 'connect')).at(-1).speed, 9600);
+  }),
+  check('a crash is explained and leads to its line', async (page) => {
+    await bench(page, { crash: { reason: 'StoreProhibited', meaning: 'The program wrote to memory it does not own.', frames: [{ address: 1, function: 'move()', file: 'C:\\Sketches\\radar\\motor.h', line: 65 }], same_program: false, partial: false } });
+    await page.click('#tiles [aria-label=Serial]');
+    await connected(page);
+    await batch(page, { text: "Guru Meditation Error: Core  1 panic'ed\n\nBacktrace: 0x400d1234:0x3ffb0000\n" });
+    await page.locator('.crash', { hasText: 'memory it does not own' }).waitFor();
+    await shot(page, 'crash');
+    await page.locator('.crash button', { hasText: 'motor.h:65' }).click();
+    await page.locator('.tab.on', { hasText: 'motor.h' }).waitFor();
+  }),
+  check('board menus and the programmer are kept and used', async (page) => {
+    await page.keyboard.press('Control+,');
+    await page.locator('label', { hasText: 'Processor' }).locator('select').selectOption('b');
+    await page.locator('label', { hasText: 'Programmer' }).locator('select').selectOption('usbasp');
+    await page.locator('label', { hasText: 'Warnings' }).locator('select').selectOption('all');
+    assert.deepEqual(await calls(page, 'set_warnings'), [{ level: 'all' }]);
+    await shot(page, 'settings');
+    await page.click('text=Light');
+    await page.waitForTimeout(300);
+    await shot(page, 'settings-light');
+    await page.keyboard.press('Escape');
+    await page.click('#run');
+    await says(page, 'Uploaded and verified');
+    await shot(page, 'light');
+    assert.equal((await calls(page, 'compile'))[0].work.fqbn, 'arduino:avr:uno:cpu=b');
+    // The bootloader is burned only after a yes that says what happens.
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('bootloader');
+    await page.keyboard.press('Enter');
+    await page.locator('.ask', { hasText: 'erases the whole chip, sets its fuses' }).waitFor();
+    await page.keyboard.press('Enter');
+    await page.locator('.ask').waitFor({ state: 'detached' });
+    assert.equal((await calls(page, 'burn_bootloader')).length, 0);
+  }),
+  check('a library shows what it brings before it is installed', async (page) => {
+    await page.click('#tiles [aria-label="Libraries and boards"]');
+    await page.locator('.row', { hasText: 'Servo' }).waitFor();
+    await shot(page, 'packages');
+    assert.equal(await page.locator('.row b b').count(), 0);
+    await page.fill('.search', 'radar');
+    await page.locator('.row', { hasText: 'RadarKit' }).locator('text=Install').click();
+    await page.locator('.ask', { hasText: 'does not list Arduino Uno' }).locator('text=Servo 1.3.0, replaces 1.2.2').waitFor();
+    await answer(page, 'Install');
+    await says(page, 'It brings a panel.');
+    assert.equal((await calls(page, 'add_panel')).length, 0);
+    await page.fill('.search', 'https://github.com/someone/lib.git');
+    await page.locator('.row', { hasText: 'A library in a Git repository' }).locator('button').click();
+    await answer(page, 'Install');
+    await page.waitForFunction(() => window.bench.calls.some((c) => c[0] === 'change' && c[1].change.do === 'addFrom'));
+    await page.click('.tools >> text=Examples');
+    await page.click('text=Sweep');
+    await page.locator('.view-line', { hasText: 'sweep' }).waitFor();
+  }),
+  check('a project can be pinned, and an old one offers its versions', async (page) => {
+    await page.click('#tiles [aria-label="Libraries and boards"]');
+    await page.click('text=Pin versions');
+    await says(page, 'Pinned arduino:avr 1.8.8, Servo 1.3.0');
+    await page.click('#run');
+    await says(page, 'Uploaded and verified');
+    assert.equal((await calls(page, 'compile')).at(-1).work.profile, 'pinned');
+  }),
+  check('an assistant gets errors and data, but needs a yes to upload', async (page) => {
+    await page.keyboard.press('Control+,');
+    await page.locator('label', { hasText: 'Let an assistant' }).locator('input').check();
+    await page.waitForFunction(() => window.bench.call);
+    await page.locator('code', { hasText: 'claude mcp add benchide' }).waitFor();
+    const ask = (id, tool, args = {}) => page.evaluate(([id, tool, args]) => window.bench.call({ id, tool, arguments: args }), [id, tool, args]);
+    const said = async (id) => { await page.waitForFunction((i) => window.bench.answers?.[i], id); return page.evaluate((i) => window.bench.answers[i], id); };
+    await ask(1, 'read_project');
+    assert.match((await said(1)).text, /motor\.h/);
+    await bench(page, { broken: true });
+    await ask(2, 'compile');
+    assert.match((await said(2)).text, /motor\.h:65:12: error: expected ';'/);
+    await bench(page, { broken: false });
+    await ask(3, 'upload');
+    await page.locator('.ask', { hasText: 'Upload “radar” to Arduino Uno?' }).waitFor();
+    await shot(page, 'approval');
+    assert.equal((await calls(page, 'upload')).length, 0);
+    await answer(page, 'Refuse');
+    assert.deepEqual(await said(3), { id: 3, ok: false, text: 'The user refused.' });
+    await ask(4, 'upload');
+    await answer(page, 'Allow until');
+    assert.equal((await said(4)).ok, true);
+    await ask(5, 'upload');
+    assert.equal((await said(5)).ok, true);
+    await ask(6, 'send_serial', { text: 'x\n' });
+    await answer(page, 'Allow once');
+    assert.equal((await said(6)).ok, true);
+    await batch(page, { text: Array.from({ length: 900 }, (_, i) => `line ${i}\n`).join('') });
+    await ask(7, 'read_serial', { lines: 100000 });
+    assert.equal((await said(7)).text.split('\n').length, 500);
+  }),
+  check('pins show conflicts and live levels; memory shows where it goes', async (page) => {
+    await bench(page, { disk: { 'radar.ino': '#define LED 13\n#define RELAY 13\nvoid setup() { pinMode(LED, OUTPUT); pinMode(RELAY, OUTPUT); analogWrite(4, 9); }\nvoid loop() {\n}\n' } });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.click('#tiles [aria-label=Pins]');
+    await page.locator('dd', { hasText: 'LED and RELAY share this pin' }).waitFor();
+    await page.locator('dd', { hasText: 'analogWrite only switches' }).waitFor();
+    await page.click('text=Live levels');
+    await answer(page, 'Add the helper');
+    await page.waitForFunction(() => window.bench.disk['radar.ino'].includes('benchPins();') && window.bench.disk['bench_pins.h'].includes('{4, 13}'));
+    await page.click('#tiles [aria-label=Serial]');
+    await connected(page);
+    await batch(page, { text: '~pins 4=0 13=1 \n' });
+    await page.locator('dl div', { hasText: 'LED' }).locator('b', { hasText: 'High' }).waitFor();
+    await shot(page, 'pins');
+    await page.click('#tiles [aria-label=Memory]');
+    await page.locator('li', { hasText: 'Arduino core' }).waitFor();
+    await shot(page, 'memory');
+  }),
 ]);
 
 // Alone, so that the other pages do not disturb the measurement.
-await check('typing and the radar stay at 60 frames per second', async (page) => {
+await check('typing and three live views stay at 60 frames per second', async (page) => {
   await page.evaluate(() => { window.bench.ports = [{ port: 'COM3', fqbn: 'arduino:avr:uno', name: 'Arduino Uno', simulated: false }]; });
   await page.click('#run');
   await page.waitForFunction(() => window.bench.send && !document.querySelector('#run').disabled);
@@ -214,7 +568,9 @@ await check('typing and the radar stay at 60 frames per second', async (page) =>
     let i = 0;
     setInterval(() => window.bench.batch({ text: 'x', format: i ? null : ['radar', 'radar'], readings: [{ t: i * 30, fields: [{ name: 'angle', value: 15 + Math.abs((i % 300) - 150) }, { name: 'distance', value: 20 + (i++ % 40) }] }] }), 30);
   });
-  await page.click('text=Open Radar');
+  await page.click('.offer >> text=Open Radar');
+  await page.click('#tiles [aria-label=Plot]');
+  assert.equal(await page.locator('.stack section').count(), 3);
   await page.waitForTimeout(6000);
   await page.locator('.view-line').first().click();
   const measure = page.evaluate(() => new Promise((done) => {

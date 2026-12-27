@@ -1,0 +1,117 @@
+<script lang="ts">
+  import { app, plain } from '../lib/app.svelte';
+  import { backend, type BoardDetails } from '../lib/backend';
+  import { THEMES, type Theme } from '../lib/look';
+  import Icon from './Icon.svelte';
+
+  const LEVELS = [['none', 'None'], ['default', 'Default'], ['more', 'More'], ['all', 'All']] as const;
+  let details = $state.raw<BoardDetails | null>(null);
+  let program = $state('');
+  let list = $state('');
+  let copied = $state('');
+  const fqbn = $derived(app.board?.fqbn ? plain(app.board.fqbn) : null);
+  const chosen = $derived((fqbn && app.space?.options[fqbn]) || {});
+
+  // Some menus depend on what is chosen in others, so the whole name is asked about.
+  $effect(() => {
+    void app.installed;
+    const asked = app.fqbn;
+    if (!asked) return void (details = null);
+    let stale = false;
+    backend.boardDetails(asked).then((d) => { if (!stale) details = d; }, () => { if (!stale) details = null; });
+    return () => (stale = true);
+  });
+  $effect(() => void backend.programPath().then((p) => (program = p)));
+  const setup = $derived(JSON.stringify({ mcpServers: { benchide: { command: program, args: ['--mcp'] } } }, null, 2));
+  const claude = $derived(`claude mcp add benchide -- "${program}" --mcp`);
+
+  async function warnings(level: string) {
+    app.warnings = level;
+    await backend.setWarnings(level).catch((e) => app.fail(e));
+  }
+  async function addList(e: Event) {
+    e.preventDefault();
+    const url = list.trim();
+    if (url && (await app.task('Adding', () => backend.addList(url)))) {
+      app.boardLists = [...app.boardLists, url];
+      list = '';
+      app.say('Added. Its boards are under Libraries and boards.');
+    }
+  }
+  function programmer(id: string) {
+    if (app.space) app.space.programmer = id;
+    app.remember();
+  }
+  const copy = (text: string) => navigator.clipboard.writeText(text).then(() => { copied = text; setTimeout(() => (copied = ''), 1500); }, (e) => app.fail(e));
+</script>
+
+<header><h1>Settings</h1><button class="ic" aria-label="Close settings" onclick={() => (app.page = null)}><Icon name="close" /></button></header>
+<div class="rows">
+  <section>
+    <h2>{details?.name ?? app.board?.name ?? 'Board'}</h2>
+    {#if details}
+      {#each details.options as o (o.id)}
+        {const now = $derived(chosen[o.id] ?? o.values.find((v) => v[2])?.[0] ?? '')}
+        <label>{o.label}
+          <select value={now} onchange={(e) => app.setOption(o.id, e.currentTarget.value, false)}>{#each o.values as [id, label] (id)}<option value={id}>{label}</option>{/each}</select>
+        </label>
+      {/each}
+      <label>Programmer
+        <select value={app.space?.programmer ?? ''} onchange={(e) => programmer(e.currentTarget.value)}>
+          <option value="">None, upload over USB</option>{#each details.programmers as [id, name] (id)}<option value={id}>{name}</option>{/each}
+        </select>
+      </label>
+      <p>These belong to the project “{app.space?.sketch.name}”.</p>
+    {:else}<p>{app.board ? 'The menus of this board appear once its support is installed. Run offers to do that.' : 'Connect a board to see its menus.'}</p>{/if}
+  </section>
+
+  <section>
+    <h2>Compiler</h2>
+    <label>Warnings<select value={app.warnings} onchange={(e) => warnings(e.currentTarget.value)}>{#each LEVELS as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>
+  </section>
+
+  <section>
+    <h2>Look</h2>
+    <div class="themes" role="group" aria-label="Theme">
+      {#each Object.entries(THEMES) as [id, t] (id)}
+        <button aria-pressed={app.prefs.theme === id} onclick={() => app.setPreferences({ theme: id as Theme })}><i style:background={`linear-gradient(90deg, rgb(${t.back}) 34%, rgb(${t.card}) 34%)`}></i>{t.name}</button>
+      {/each}
+    </div>
+    <label>Text size in the editor<input class="field" type="number" min="9" max="30" step="0.5" value={app.prefs.font} onchange={(e) => app.setPreferences({ font: Math.min(30, Math.max(9, Number(e.currentTarget.value) || 13.5)) })} /></label>
+    <label>Reduce animation<input type="checkbox" checked={app.prefs.reduced} onchange={(e) => app.setPreferences({ reduced: e.currentTarget.checked })} /></label>
+    <label>Load map images from openstreetmap.org<input type="checkbox" checked={app.prefs.maps} onchange={(e) => app.setPreferences({ maps: e.currentTarget.checked })} /></label>
+  </section>
+
+  <section>
+    <h2>Lists of boards</h2>
+    <p>Board makers publish their boards in a list with an address that ends in .json.</p>
+    {#each app.boardLists as url (url)}<code>{url}</code>{/each}
+    <form onsubmit={addList}><input class="field" bind:value={list} type="url" placeholder="https://…/package_index.json" aria-label="Address of a list of boards" /><button class="key" disabled={!list.trim() || !!app.phase}>Add</button></form>
+  </section>
+
+  <section>
+    <h2>AI assistant</h2>
+    <label>Let an assistant on this computer use BenchIDE<input type="checkbox" checked={app.prefs.assistant} onchange={(e) => app.setPreferences({ assistant: e.currentTarget.checked })} /></label>
+    <p>It can read the open sketch, the errors and the serial data, compile, and create panels. Uploading, sending to the board and installing libraries ask you here first.</p>
+    {#if app.prefs.assistant}
+      <p>For Claude Code, run this once:</p>
+      <code>{claude}<button class="key" onclick={() => copy(claude)}>{copied === claude ? 'Copied' : 'Copy'}</button></code>
+      <p>For other assistants that speak the Model Context Protocol:</p>
+      <code>{setup}<button class="key" onclick={() => copy(setup)}>{copied === setup ? 'Copied' : 'Copy'}</button></code>
+    {/if}
+  </section>
+</div>
+
+<style>
+  .rows { max-width: 640px; }
+  section { padding: 0 0 26px; } h2 { font-size: 15px; font-weight: 600; padding-bottom: 6px; }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 42px; border-bottom: 1px solid var(--line); }
+  label select { max-width: 60%; } input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--tint); } input[type='number'] { width: 84px; }
+  p { padding: 10px 0 0; color: var(--soft); line-height: 1.5; max-width: 60ch; }
+  .themes { display: flex; gap: 8px; padding: 4px 0 12px; }
+  .themes button { width: 104px; padding: 6px 6px 8px; border-radius: 12px; background: var(--lift); } .themes [aria-pressed='true'] { box-shadow: 0 0 0 2px var(--tint); }
+  .themes i { display: block; height: 52px; margin-bottom: 7px; border-radius: 7px; }
+  code { position: relative; display: block; margin-top: 8px; padding: 10px 84px 10px 12px; border-radius: 9px; background: var(--lift); font: 12.5px/19px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  code button { position: absolute; right: 6px; top: 5px; font: 13px var(--ui); }
+  form { display: flex; gap: 6px; margin-top: 10px; } form input { flex: 1; } form button { height: 34px; }
+</style>

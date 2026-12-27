@@ -81,10 +81,10 @@ try {
 
   await check('the offer opens a live radar', async () => {
     await click('.offer .main');
-    await until(() => $text('#read').then((t) => /^\d+\s*cm$/.test(t)), 'a distance');
+    await until(() => $text('.read').then((t) => /^\d+\s*cm$/.test(t)), 'a distance');
     await wait(5200);
     await shot('3-radar');
-    const distance = parseInt(await $text('#read'), 10);
+    const distance = parseInt(await $text('.read'), 10);
     assert.ok(distance >= 12 && distance <= 24, `nearest is ${distance}`);
   });
 
@@ -97,12 +97,12 @@ try {
   });
 
   await check('a second Run goes straight to the radar', async () => {
-    await js('document.querySelector(".head .ic").click()');
+    await click('.stack .close');
     await wait(500);
     await click('#run');
     await until(() => js('return !document.querySelector("#run").disabled'), 'the upload', 15000);
     assert.equal(await has('.offer'), false);
-    await until(() => $text('#read').then((t) => /\d/.test(t)), 'the radar');
+    await until(() => $text('.read').then((t) => /\d/.test(t)), 'the radar');
   });
 
   await check('typing is saved and Serial, Plot and Pins open', async () => {
@@ -110,13 +110,36 @@ try {
     await keys('\uE011', CTRL); // Home: to the top of the file
     await keys('// hello' + ENTER);
     await until(async () => readFileSync(sketch, 'utf8').startsWith('// hello'), 'the file on disk');
-    for (const [name, shows] of [['Serial', 'pre'], ['Plot', '#legend b'], ['Pins', 'dt']]) {
-      await click(`#tiles [aria-label=${name}]`);
+    for (const [name, shows] of [['Serial', 'pre'], ['Plot', '.legend b'], ['Pins', 'dt']]) {
+      if (!(await has(`section[aria-label=${name}]`))) await click(`#tiles [aria-label=${name}]`);
       await until(() => has(`.view ${shows}`), name);
       await wait(name === 'Plot' ? 2500 : 700);
       await shot(`4-${name.toLowerCase()}`);
     }
     assert.match(await $text('dl'), /trigPin/);
+  });
+
+  await check('a panel runs in its frame, draws, and cannot reach the app', async () => {
+    await click('#tiles [aria-label=Panels]');
+    await until(() => has('#list button'), 'the list');
+    await js('[...document.querySelectorAll("#list button")].find((b) => b.innerText.includes("Table")).click()');
+    await until(() => has('iframe.ready'), 'the panel');
+    const frame = await call('POST', `${session}/element`, { using: 'css selector', value: 'iframe' });
+    await call('POST', `${session}/frame`, { id: frame });
+    await until(() => js('return document.body.innerText.includes("Average") && /\\d/.test(document.body.innerText)'), 'values in the table');
+    const out = await call('POST', `${session}/execute/async`, { args: [], script: `
+      const done = arguments[0], out = {};
+      const attempt = async (name, f) => { try { out[name] = String(await f()); } catch { out[name] = 'refused'; } };
+      (async () => {
+        await attempt('tauri', () => window.__TAURI_INTERNALS__ ? 'open' : 'refused');
+        await attempt('ipc', () => fetch('ipc://localhost/hello', { method: 'POST' }).then((r) => 'open ' + r.status));
+        await attempt('parent', () => parent.document.title);
+        await attempt('storage', () => localStorage.length);
+        done(out);
+      })();` });
+    assert.deepEqual(out, { tauri: 'refused', ipc: 'refused', parent: 'refused', storage: 'refused' });
+    await call('POST', `${session}/frame`, { id: null });
+    await shot('4-panel');
   });
 
   await check('the command bar finds commands', async () => {
@@ -134,8 +157,45 @@ try {
     assert.match(text, /not installed|not found|Compiled/);
   });
 
+  await check('the language server completes and formats (needs its tools and the Uno compiler)', async () => {
+    if (process.env.LANGUAGE !== '1') return console.log('      skipped: set LANGUAGE=1 when the tools are there');
+    const before = readFileSync(sketch, 'utf8');
+    await js('document.querySelector(".monaco-editor textarea, .monaco-editor .native-edit-context").focus()');
+    await keys('\uE010', CTRL);
+    await keys(ENTER + 'void more() {' + ENTER);
+    // The first answer has to wait until the server has read the board's headers.
+    for (let i = 0; i < 25 && !(await has('.suggest-widget.visible .monaco-list-row')); i++) {
+      await keys('digitalWr');
+      await until(() => has('.suggest-widget.visible .monaco-list-row'), 'a suggestion', 1500).catch(() => {});
+      if (!(await has('.suggest-widget.visible .monaco-list-row'))) await keys('\uE003'.repeat(9));
+    }
+    const row = await $text('.suggest-widget .monaco-list-row');
+    await shot('8-suggest');
+    assert.match(row, /digitalWrite/);
+    await keys(ENTER);
+    await until(() => $text('.view-lines').then((t) => /digitalWrite\(/.test(t)), 'the completed name');
+    await until(() => has('.parameter-hints-widget.visible'), 'the parameters', 5000);
+    await shot('9-parameters');
+    // Leave the placeholders, close the line and let clang-format put it right.
+    await keys('\uE00C');
+    await keys('\uE00C');
+    await keys('\uE010');
+    await keys(';' + ENTER + 'int   q=1  ;');
+    await keys('k', CTRL);
+    await until(() => has('#cmd input'), 'the bar');
+    await keys('format' + ENTER);
+    await until(async () => readFileSync(sketch, 'utf8').includes('  int q = 1;'), 'the formatted line on disk');
+    // Back to the text from before, one step at a time.
+    for (let i = 0; i < 40 && readFileSync(sketch, 'utf8') !== before; i++) {
+      await keys('z', CTRL);
+      await wait(1100); // longer than the pause before a save
+    }
+    assert.equal(readFileSync(sketch, 'utf8'), before);
+  });
+
   await check('a real mistake is shown at its line (needs the Uno compiler)', async () => {
     if (!/Compiled/.test(await $text('#status'))) return console.log('      skipped: no compiler');
+    const before = readFileSync(sketch, 'utf8');
     await js('document.querySelector(".monaco-editor textarea, .monaco-editor .native-edit-context").focus()');
     await keys('\uE010', CTRL); // End: to the bottom of the file
     await keys('int x = 1 int y;');
@@ -155,7 +215,7 @@ try {
     await call('DELETE', session);
     await wait(700);
     await open();
-    await until(() => $text('#read').then((t) => /\d/.test(t)), 'the radar to come back');
+    await until(() => $text('.read').then((t) => /\d/.test(t)), 'the radar to come back');
     assert.match(await $text('.view-lines'), /hello/);
   });
 } finally {

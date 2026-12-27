@@ -2,23 +2,25 @@
   import type { Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { CELL, dither, sharp } from '../lib/dither';
+  import { ink, look, soft } from '../lib/look';
+  import type { Wire } from '../lib/wire.svelte';
   import { frames } from './frames';
 
-  let { close }: { close: Snippet } = $props();
+  let { wire, controls }: { wire: Wire; controls: Snippet } = $props();
   const SPAN = 12_000;
   const LEFT = 52;
   // The first line takes the space's tint. The rest are told apart by hue and by their names above.
-  const COLOURS = ['#ffffff', '#ff9f7a', '#6fd9b2', '#e7d37a', '#d99bff'];
 
   let box: HTMLElement;
   let fill: HTMLCanvasElement;
   let lines: HTMLCanvasElement;
-  let held = $state(app.hold !== null);
+  // svelte-ignore state_referenced_locally
+  let held = $state(wire.hold !== null);
   let hidden = $state<string[]>([]);
   let legend = $state.raw<{ name: string; value: string }[]>([]);
   let low = 0;
   let high = 1;
-  const colour = (i: number) => (i ? COLOURS[(i - 1) % COLOURS.length]! : `rgb(${app.tint})`);
+  const colour = (i: number) => (i ? `rgb(${[look.ink, ...look.tints.filter((t) => t !== app.tint)][(i - 1) % 5]})` : `rgb(${app.tint})`);
 
   /** Round steps, so that the scale reads 0, 5, 10 and not 0, 4.7, 9.4. */
   function step(span: number): number {
@@ -30,10 +32,10 @@
 
   function draw(now: number, dt: number) {
     const [w, h] = [box.clientWidth, box.clientHeight];
-    if (!app.space?.open || w < 80 || h < 60) return;
-    const t = app.hold ?? now;
+    if (!app.space?.open || w < 80 || h < 40) return;
+    const t = wire.hold ?? now;
     const from = t - SPAN;
-    const seen = app.stream.readings.filter((r) => r.t > from - 500 && r.t <= t);
+    const seen = wire.stream.readings.filter((r) => r.t > from - 500 && r.t <= t);
     const latest = seen.at(-1);
     const names = latest?.fields.map((f) => f.name) ?? [];
     const next = names.map((name, i) => ({ name, value: short(latest!.fields[i]!.value) }));
@@ -48,7 +50,7 @@
     if (min > max) [min, max] = [0, 1];
     if (max - min < 1e-9) [min, max] = [min - 1, max + 1];
     const every = step(max - min);
-    const k = app.reduced ? 1 : 1 - Math.exp(-dt / 120);
+    const k = app.prefs.reduced ? 1 : 1 - Math.exp(-dt / 120);
     low += (Math.floor(min / every) * every - low) * k;
     high += (Math.ceil(max / every) * every - high) * k;
     if (!Number.isFinite(low + high) || high <= low) [low, high] = [min, max];
@@ -64,12 +66,12 @@
     g.lineWidth = 1;
     for (let v = Math.ceil(low / every) * every; v <= high + every * 1e-6; v += every) {
       const y = Math.round(Y(v)) + 0.5;
-      g.strokeStyle = '#ffffff17';
+      g.strokeStyle = ink(0.09);
       g.beginPath();
       g.moveTo(LEFT, y);
       g.lineTo(w, y);
       g.stroke();
-      g.fillStyle = '#a0a0a6';
+      g.fillStyle = soft();
       g.fillText(short(Math.abs(v) < every * 1e-6 ? 0 : v), LEFT - 9, y);
     }
     g.save();
@@ -104,24 +106,25 @@
 
 <div class="head">
   <span class="title">Plot</span>
-  <button class="key" aria-pressed={held} onclick={() => { app.hold = app.hold === null ? performance.now() : null; held = app.hold !== null; }}>Hold</button>
-  {@render close()}
+  <button class="key" aria-pressed={held} onclick={() => { wire.hold = wire.hold === null ? performance.now() : null; held = wire.hold !== null; }}>Hold</button>
+  {@render controls()}
 </div>
-<div id="legend">
+<div class="legend scroll">
   {#each legend as { name, value }, i (name)}
     <button class={{ off: hidden.includes(name) }} title={hidden.includes(name) ? 'Show' : 'Hide'} onclick={() => (hidden = hidden.includes(name) ? hidden.filter((n) => n !== name) : [...hidden, name])}><i style:background={colour(i)}></i>{name}<b>{value}</b></button>
-  {:else}<span>{app.connected ? 'Waiting for numbers. Print them as “name:value” or separated by commas.' : 'Not connected'}</span>{/each}
+  {:else}<span>{wire.connected ? 'Waiting for numbers. Print them as “name:value” or separated by commas.' : 'Not connected'}</span>{/each}
 </div>
-<div id="box" bind:this={box} role="img" aria-label="Values over the last 12 seconds"><canvas class="dots" bind:this={fill}></canvas><canvas class="full" bind:this={lines}></canvas></div>
+<div class="box" bind:this={box} role="img" aria-label="Values over the last 12 seconds"><canvas class="dots" bind:this={fill}></canvas><canvas class="full" bind:this={lines}></canvas></div>
 <div class="foot"><span style:margin-left="34px">12 s ago</span><span>Now</span></div>
 
 <style>
-  #legend { position: absolute; left: 18px; right: 18px; top: 52px; display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--soft); }
-  #legend button { display: flex; align-items: center; gap: 7px; height: 26px; }
-  #legend i { width: 10px; height: 3px; border-radius: 2px; }
-  #legend b { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
-  #legend .off { opacity: .45; }
-  #box { position: absolute; inset: 92px 18px 38px; }
+  .legend { position: absolute; left: 18px; right: 18px; top: 52px; display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--soft); }
+  .legend button { display: flex; align-items: center; gap: 7px; height: 26px; }
+  .legend i { width: 10px; height: 3px; border-radius: 2px; }
+  .legend b { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .legend .off { opacity: .45; }
+  .box { position: absolute; inset: 92px 18px 38px; }
   canvas { position: absolute; left: 0; top: 0; }
   .full { width: 100%; height: 100%; }
+  @container (max-height: 300px) { .legend { top: 46px; height: 26px; flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; } .legend button { white-space: nowrap; } .box { inset: 76px 18px 10px; } .foot { display: none; } }
 </style>

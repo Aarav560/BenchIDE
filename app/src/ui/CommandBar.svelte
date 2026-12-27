@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, TOOLS, type Bar, type Tool } from '../lib/app.svelte';
+  import { app, portOf, VIEWS, type Bar } from '../lib/app.svelte';
   import { backend, type Build } from '../lib/backend';
   import Icon, { type IconName } from './Icon.svelte';
 
@@ -8,11 +8,12 @@
   let query = $state('');
   let pick = $state(0);
   let builds = $state.raw<Build[] | null>(null);
+  let all = $state.raw<[string, string][]>([]);
   let input = $state<HTMLInputElement>();
   let list = $state<HTMLElement>();
 
   const ASK: Record<Bar, string> = {
-    commands: 'Run, open a tool or a sketch', boards: 'Choose a board', kinds: `What kind of board is this?`, builds: 'Go back to an earlier upload',
+    commands: 'Run, open a tool or a sketch', boards: 'Choose a board', kinds: `What kind of board is this?`, builds: 'Go back to an earlier upload', panels: 'Open a panel',
   };
 
   const items = $derived.by((): Item[] => {
@@ -20,28 +21,48 @@
       case 'boards':
         return app.boards.map((b) => ({ label: b.name, icon: 'board', hint: b.simulated ? 'No hardware needed' : b.port, run: () => app.useBoard(b) }));
       case 'kinds':
-        return app.known.map(([fqbn, name]) => ({ label: name, icon: 'board', hint: fqbn === app.board?.fqbn ? 'Current' : '', run: () => app.setKind(fqbn) }));
+        return (all.length ? all : app.known).map(([fqbn, name]) => ({ label: name, icon: 'board', hint: fqbn === app.board?.fqbn ? 'Current' : '', run: () => app.setKind(fqbn) }));
       case 'builds':
         return (builds ?? []).filter((b) => b.board === `${app.board?.fqbn}@${app.board?.port}`).reverse().map((b, i) => ({
           label: new Date(b.time * 1000).toLocaleString(), icon: 'back', hint: i ? '' : 'Latest', run: () => app.rollBack(b.id),
         }));
+      case 'panels':
+        return [
+          ...app.panels.map((p): Item => ({ label: p.name, icon: 'panels', hint: app.isShown(`ext:${p.id}`) ? 'Open' : '', run: () => app.show(`ext:${p.id}`) })),
+          { label: 'Add a panel from a zip', icon: 'plus', run: () => app.addPanel(false) },
+          { label: 'Add a panel from a folder', icon: 'folder', run: () => app.addPanel(true) },
+          { label: 'Create a new panel', icon: 'plus', run: () => app.createPanel() },
+        ];
       default: {
-        const tools = (Object.keys(TOOLS) as Tool[]).filter((t) => t !== 'output' || app.output);
+        const views = Object.keys(VIEWS).filter((t) => t !== 'output' || app.output) as IconName[];
+        const board = app.board && !app.board.simulated ? app.board : null;
+        // Other boards can be watched beside the one of this sketch.
+        const others = app.boards.filter((o) => o.port !== app.space?.port);
         return [
           { label: 'Run', icon: 'run', hint: 'Ctrl+Enter', run: () => app.run() },
           { label: 'Verify only', icon: 'check', run: () => app.run('verify') },
           { label: 'Upload only', icon: 'run', run: () => app.run('upload') },
-          ...tools.map((t): Item => ({ label: `Open ${TOOLS[t]}`, icon: t, run: () => app.show(t) })),
+          ...views.map((t): Item => ({ label: `Open ${VIEWS[t]}`, icon: t, run: () => app.show(t) })),
+          { label: 'Open a panel', icon: 'panels', run: () => {}, next: 'panels' },
+          ...others.map((o): Item => ({ label: `Open Serial of ${o.port} as well`, icon: 'serial', hint: o.name, run: () => app.show(`serial@${o.port}`) })),
           { label: 'Open a sketch', icon: 'folder', hint: 'Ctrl+O', run: () => app.openSketch() },
           { label: 'New sketch', icon: 'plus', hint: 'Ctrl+N', run: () => app.newSketch() },
           { label: 'Open the radar example', icon: 'radar', run: () => app.openExample() },
+          { label: 'Libraries and boards', icon: 'packages', run: () => (app.page = 'packages') },
+          { label: 'Settings', icon: 'settings', hint: 'Ctrl+,', run: () => (app.page = 'settings') },
+          { label: 'Format the code', icon: 'output', hint: 'Ctrl+T', run: () => app.format() },
           ...app.spaces.map((s, i): Item => ({ label: `Go to ${s.sketch.name}`, icon: 'file', hint: i === app.at ? 'Current' : '', run: () => app.go(i) })).filter((_, i) => i !== app.at),
           { label: 'Choose a board', icon: 'board', run: () => {}, next: 'boards' },
-          ...(app.board && !app.board.simulated ? [{ label: 'Change the board type', icon: 'board', run: () => {}, next: 'kinds' } satisfies Item] : []),
-          ...(app.board && !app.board.simulated ? [{ label: 'Go back to an earlier upload', icon: 'back', run: () => {}, next: 'builds' } satisfies Item] : []),
-          ...(app.connected ? [{ label: 'Disconnect', icon: 'close', hint: 'Frees the port', run: () => { app.release(); app.close(); app.say('Disconnected. Other programs can use the port.'); } } satisfies Item] : []),
+          ...(board ? [
+            { label: 'Change the board type', icon: 'board', run: () => {}, next: 'kinds' }, { label: 'Go back to an earlier upload', icon: 'back', run: () => {}, next: 'builds' },
+            { label: 'Upload with a programmer', icon: 'run', hint: app.space?.programmer, run: () => app.uploadWithProgrammer() },
+            { label: 'Burn the bootloader', icon: 'board', hint: 'Asks first', run: () => app.burnBootloader() },
+          ] satisfies Item[] : []),
+          { label: 'Export the compiled program', icon: 'folder', run: () => app.exportProgram() },
+          { label: 'Play a recording', icon: 'plot', run: () => app.replay() },
+          ...(app.wire.connected ? [{ label: 'Disconnect', icon: 'close', hint: 'Frees the port', run: disconnect } satisfies Item] : []),
           { label: 'Toggle sidebar', icon: 'side', hint: 'Ctrl+B', run: () => app.side.to(1 - app.side.target) },
-          { label: app.reduced ? 'Turn animation on' : 'Reduce animation', icon: 'plot', run: () => app.setReduced(!app.reduced) },
+          { label: app.prefs.reduced ? 'Turn animation on' : 'Reduce animation', icon: 'plot', run: () => app.setPreferences({ reduced: !app.prefs.reduced }) },
           { label: 'Remove this sketch from the sidebar', icon: 'close', hint: 'Keeps its files', run: () => app.forget() },
         ];
       }
@@ -54,6 +75,7 @@
     query = '';
     pick = 0;
     input?.focus();
+    if (app.bar === 'kinds') void app.allBoards().then((b) => (all = b));
     if (app.bar === 'builds' && app.space) {
       builds = null;
       backend.builds(app.space.sketch.folder).then((b) => (builds = b)).catch((e) => { app.fail(e); app.bar = null; });
@@ -62,6 +84,14 @@
   $effect(() => {
     list?.querySelector(`[data-i="${pick}"]`)?.scrollIntoView({ block: 'nearest' });
   });
+
+  function disconnect() {
+    const s = app.space;
+    if (!s?.port) return;
+    app.release(s.port);
+    for (const v of s.views.slice()) if (!portOf(v) && !['pins', 'memory', 'output'].includes(v)) app.close(v);
+    app.say('Disconnected. Other programs can use the port.');
+  }
 
   function choose(item: Item | undefined) {
     if (!item) return;
@@ -74,7 +104,11 @@
     if (step) {
       e.preventDefault();
       pick = (pick + step + hits.length) % (hits.length || 1);
-    } else if (e.key === 'Enter' && !e.ctrlKey) choose(hits[pick]);
+    } else if (e.key === 'Enter' && !e.ctrlKey) {
+      // Or the same key press would also answer a question that opens now.
+      e.preventDefault();
+      choose(hits[pick]);
+    }
     else if (e.key === 'Escape') app.bar = null;
   }
 
@@ -98,9 +132,9 @@
   #cmd { position: fixed; z-index: 40; left: 50%; top: 18%; width: min(560px, calc(100vw - 32px)); margin-left: calc(min(560px, 100vw - 32px) / -2); padding: 7px; border-radius: 15px; }
   input { width: 100%; height: 46px; border: 0; outline: 0; background: none; color: var(--ink); font: 400 18px var(--ui); padding: 0 12px; }
   input::placeholder { color: var(--dim); }
-  #list { border-top: 1px solid var(--line); padding-top: 6px; max-height: 44vh; overflow: auto; scrollbar-width: thin; scrollbar-color: #ffffff2b transparent; }
+  #list { border-top: 1px solid var(--line); padding-top: 6px; max-height: 44vh; overflow: auto; scrollbar-width: thin; scrollbar-color: rgb(var(--a) / .17) transparent; }
   button { display: flex; align-items: center; gap: 12px; width: 100%; height: 42px; padding: 0 12px; border-radius: 9px; font-size: 14.5px; text-align: left; }
-  [aria-selected='true'] { background: #ffffff1a; }
+  [aria-selected='true'] { background: rgb(var(--a) / .1); }
   span { margin-left: auto; color: var(--soft); font-size: 13px; }
   p { padding: 12px; color: var(--soft); }
 </style>
