@@ -183,6 +183,8 @@ pub struct Esp32Uploader {
     files: Vec<FlashFile>,
     previous: Vec<FlashFile>,
     fastest: u32,
+    reset: bool,
+    stub: bool,
 }
 
 impl Esp32Uploader {
@@ -202,7 +204,22 @@ impl Esp32Uploader {
             files,
             previous,
             fastest,
+            reset: true,
+            stub: true,
         })
+    }
+
+    /// For boards without reset wiring: the user has already started the bootloader by hand,
+    /// and starts the program by hand afterwards.
+    pub fn without_reset(mut self) -> Self {
+        self.reset = false;
+        self
+    }
+
+    /// Talks to the chip's built-in bootloader only, without loading a faster helper into its RAM.
+    pub fn without_stub(mut self) -> Self {
+        self.stub = false;
+        self
     }
 
     /// The chip this build is for, from the header of its bootloader or app.
@@ -277,14 +294,14 @@ impl Esp32Uploader {
         {
             return (native, Err(UploadError::Esp(e.to_string())));
         }
-        let connection = Connection::new(
-            native,
-            usb,
-            ResetAfterOperation::HardReset,
-            ResetBeforeOperation::DefaultReset,
-            FIRST_BAUD,
-        );
-        let mut flasher = match Flasher::try_connect(connection, true, true, false, self.built_for(), Some(speed)) {
+        let (after, before) = if self.reset {
+            (ResetAfterOperation::HardReset, ResetBeforeOperation::DefaultReset)
+        } else {
+            (ResetAfterOperation::NoReset, ResetBeforeOperation::NoReset)
+        };
+        let connection = Connection::new(native, usb, after, before, FIRST_BAUD);
+        let mut flasher = match Flasher::try_connect(connection, self.stub, true, false, self.built_for(), Some(speed))
+        {
             Ok(flasher) => flasher,
             Err(failed) => {
                 let (error, connection) = *failed;
@@ -292,7 +309,12 @@ impl Esp32Uploader {
             }
         };
         report.board = flasher.chip().to_string();
-        let outcome = synchronise(&mut RealFlash(&mut flasher), &self.files, &self.previous, on_progress);
+        let outcome = synchronise(
+            &mut RealFlash(&mut flasher, self.stub),
+            &self.files,
+            &self.previous,
+            on_progress,
+        );
         let result = outcome.map(|(written, repaired)| {
             report.written = Some(written);
             report.repaired = repaired;
@@ -318,7 +340,8 @@ fn usb_info(port: &str) -> UsbPortInfo {
     }
 }
 
-struct RealFlash<'a>(&'a mut Flasher);
+/// The connection, and whether the helper program runs on the chip.
+struct RealFlash<'a>(&'a mut Flasher, bool);
 
 impl ChipFlash for RealFlash<'_> {
     fn md5(&mut self, address: u32, length: usize) -> Result<[u8; 16], UploadError> {
@@ -348,7 +371,7 @@ impl ChipFlash for RealFlash<'_> {
 
     fn restart(&mut self) -> Result<(), UploadError> {
         let chip = self.0.chip();
-        self.0.connection().reset_after(true, chip).map_err(during)
+        self.0.connection().reset_after(self.1, chip).map_err(during)
     }
 }
 
