@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::f64::consts::TAU;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bench_ports::{Chunk, Link, Opener, PortError, PortInfo, Recording, SimBoard, SimOpener, SystemOpener};
@@ -74,22 +75,58 @@ pub fn describe(ports: Vec<PortInfo>, picked: &HashMap<String, String>) -> Vec<B
     real.chain([simulator]).collect()
 }
 
-/// Opens real ports, and the simulator by its name.
+/// Recordings that are played back show up as ports whose names start like this.
+const REPLAY: &str = "Recording ";
+
+pub fn is_simulated(port: &str) -> bool {
+    port == SIMULATOR || port.starts_with(REPLAY)
+}
+
+/// Opens real ports, and the simulator and recordings by their names.
+#[derive(Clone)]
 pub struct Ports {
-    simulator: SimOpener,
+    simulator: Arc<SimOpener>,
+    replays: Arc<Mutex<Vec<String>>>,
+}
+
+impl Ports {
+    /// Returns the name of the port that plays the recording.
+    pub fn replay(&self, name: &str, recording: Recording) -> String {
+        let port = format!("{REPLAY}{name}");
+        self.simulator.add(&port, SimBoard::new(recording).repeating());
+        let mut replays = self.replays.lock().unwrap_or_else(PoisonError::into_inner);
+        if !replays.contains(&port) {
+            replays.push(port.clone());
+        }
+        port
+    }
+
+    pub fn replays(&self) -> Vec<Board> {
+        let replays = self.replays.lock().unwrap_or_else(PoisonError::into_inner);
+        let board = |port: &String| Board {
+            port: port.clone(),
+            fqbn: Some("arduino:avr:uno".into()),
+            name: port.clone(),
+            simulated: true,
+        };
+        replays.iter().map(board).collect()
+    }
 }
 
 impl Default for Ports {
     fn default() -> Self {
-        let simulator = SimOpener::default();
+        let simulator = Arc::new(SimOpener::default());
         simulator.add(SIMULATOR, SimBoard::new(radar()).repeating());
-        Ports { simulator }
+        Ports {
+            simulator,
+            replays: Arc::default(),
+        }
     }
 }
 
 impl Opener for Ports {
     fn open(&self, port: &str, baud: u32) -> Result<Box<dyn Link>, PortError> {
-        if port == SIMULATOR {
+        if is_simulated(port) {
             self.simulator.open(port, baud)
         } else {
             SystemOpener.open(port, baud)

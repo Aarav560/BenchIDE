@@ -1,0 +1,4 @@
+{ "id": "orientation", "name": "3D orientation", "version": "1.0.0", "about": "Turns a board the way your sensor turns. Takes roll, pitch and yaw in degrees.",
+  "inputs": [
+    { "id": "roll", "name": "Roll", "matches": ["roll", "r"] }, { "id": "pitch", "name": "Pitch", "matches": ["pitch", "p"] },
+    { "id": "yaw", "name": "Yaw", "matches": ["yaw", "heading", "y"], "optional": true }] }

@@ -3,10 +3,12 @@
 mod bench;
 mod boards;
 mod feed;
+mod panels;
 mod settings;
 mod sketch;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bench::{Bench, Change, Compiled, Problem, Step, Uploaded, Work};
 use bench_build::{BoardDetails, Dependency, Example, Install, Lock, Package};
@@ -14,6 +16,7 @@ use bench_stream::Format;
 use bench_upload::Build;
 use boards::Board;
 use feed::Batch;
+use panels::Panel;
 use serde::Serialize;
 use sketch::Sketch;
 use tauri::ipc::Channel;
@@ -51,7 +54,7 @@ fn remember(bench: App, ui: serde_json::Value) -> Result<()> {
 
 #[tauri::command(async)]
 fn boards(bench: App) -> Result<Vec<Board>> {
-    Ok(boards::describe(bench_ports::list_ports()?, &bench.store.get().boards))
+    bench.list_boards()
 }
 
 #[tauri::command]
@@ -106,13 +109,13 @@ fn connect(
 }
 
 #[tauri::command(async)]
-fn disconnect(bench: App) {
-    bench.disconnect();
+fn disconnect(bench: App, port: String) {
+    bench.disconnect(&port);
 }
 
 #[tauri::command(async)]
-fn send(bench: App, text: String) -> Result<()> {
-    bench.send(&text)
+fn send(bench: App, port: String, text: String) -> Result<()> {
+    bench.send(&port, &text)
 }
 
 #[tauri::command]
@@ -129,8 +132,8 @@ async fn upload(bench: App<'_>, work: Work, on_step: Channel<Step>) -> Result<Up
 
 /// Runs the simulated board. It needs no compiler, so the app can be tried without one.
 #[tauri::command]
-async fn simulate(bench: App<'_>, on_step: Channel<Step>) -> Result<Uploaded> {
-    bench.simulate(move |step| drop(on_step.send(step))).await
+async fn simulate(bench: App<'_>, port: String, on_step: Channel<Step>) -> Result<Uploaded> {
+    bench.simulate(&port, move |step| drop(on_step.send(step))).await
 }
 
 #[tauri::command]
@@ -248,8 +251,8 @@ async fn program(bench: App<'_>, work: Work, programmer: String) -> Result<()> {
 }
 
 #[tauri::command]
-async fn burn_bootloader(bench: App<'_>, fqbn: String, programmer: String) -> Result<()> {
-    bench.burn_bootloader(&fqbn, &programmer).await
+async fn burn_bootloader(bench: App<'_>, port: String, fqbn: String, programmer: String) -> Result<()> {
+    bench.burn_bootloader(&port, &fqbn, &programmer).await
 }
 
 #[tauri::command]
@@ -262,10 +265,113 @@ async fn tell_language(bench: App<'_>, message: String) -> Result<()> {
     bench.tell_language(&message).await
 }
 
+#[tauri::command(async)]
+fn record(bench: App, port: String, path: PathBuf) -> Result<()> {
+    bench.record(&port, &path)
+}
+
+#[tauri::command]
+fn stop_recording(bench: App, port: String) {
+    bench.stop_recording(&port);
+}
+
+/// Returns the name of the port that plays the recording.
+#[tauri::command(async)]
+fn replay(bench: App, path: PathBuf) -> Result<String> {
+    bench.replay(&path)
+}
+
+/// Writes text to a file the user chose in a dialog.
+#[tauri::command(async)]
+fn save_text(path: PathBuf, text: String) -> Result<()> {
+    std::fs::write(&path, text).map_err(|e| format!("{} was not saved: {e}", path.display()).into())
+}
+
+/// Reads a source file outside the sketch, such as a library's header, to show where something is defined.
+#[tauri::command(async)]
+fn read_source(path: PathBuf) -> Result<String> {
+    Ok(sketch::read(&path)?)
+}
+
+#[tauri::command(async)]
+fn panels(bench: App) -> Vec<Panel> {
+    panels::list(&bench.store)
+}
+
+#[tauri::command(async)]
+fn add_panel(bench: App, path: PathBuf) -> Result<String> {
+    Ok(panels::add(&bench.store, bench.data(), &path)?)
+}
+
+#[tauri::command(async)]
+fn remove_panel(bench: App, id: String) -> Result<()> {
+    Ok(panels::remove(&bench.store, bench.data(), &id)?)
+}
+
+#[tauri::command(async)]
+fn create_panel(bench: App, path: PathBuf) -> Result<PathBuf> {
+    let id = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Choose a folder for the panel.".to_string())?;
+    Ok(panels::create(&bench.store, parent, id, id, None)?)
+}
+
+#[tauri::command(async)]
+fn allow_panel(bench: App, id: String, permission: String) -> Result<()> {
+    Ok(panels::allow(&bench.store, &id, &permission)?)
+}
+
+#[tauri::command(async)]
+fn panel_stamp(bench: App, id: String) -> u64 {
+    panels::stamp(&bench.store, &id)
+}
+
+/// Panels that installed libraries bring along. They are offered and never added by themselves.
+#[tauri::command]
+async fn library_panels(bench: App<'_>) -> Result<Vec<(String, PathBuf)>> {
+    let folders = bench.catalog().await?.library_folders().await?;
+    let with = |(name, folder): (String, PathBuf)| {
+        let folder = folder.join("extras").join("panel");
+        folder.join("panel.json").is_file().then_some((name, folder))
+    };
+    Ok(folders.into_iter().filter_map(with).collect())
+}
+
+#[tauri::command(async)]
+fn tile(bench: App, z: u32, x: u32, y: u32) -> Result<tauri::ipc::Response> {
+    Ok(tauri::ipc::Response::new(panels::tile(bench.data(), z, x, y)?))
+}
+
+/// Shows one view in a window of its own. It gets its data from the main window.
+#[tauri::command]
+async fn pop_out(app: tauri::AppHandle, query: String, title: String) -> Result<()> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let label = format!("view-{}", COUNT.fetch_add(1, Ordering::Relaxed));
+    let url = tauri::WebviewUrl::App(format!("index.html?{query}").into());
+    tauri::WebviewWindowBuilder::new(&app, label, url)
+        .title(title)
+        .inner_size(560.0, 560.0)
+        .min_inner_size(280.0, 220.0)
+        .background_color(tauri::window::Color(13, 13, 14, 255))
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Starts the app and returns when its window is closed.
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("panel", |context, request| {
+            panels::serve(&context.app_handle().state::<Bench>().store, request.uri().path())
+        })
+        .on_window_event(|window, event| {
+            // Views in windows of their own live off the main window, so they go with it.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
         .setup(|app| {
             app.manage(Bench::new(app.path().app_data_dir()?));
             Ok(())
@@ -306,6 +412,20 @@ pub fn run() {
             export,
             program,
             burn_bootloader,
+            record,
+            stop_recording,
+            replay,
+            save_text,
+            read_source,
+            panels,
+            add_panel,
+            remove_panel,
+            create_panel,
+            allow_panel,
+            panel_stamp,
+            library_panels,
+            tile,
+            pop_out,
             start_language,
             tell_language
         ])

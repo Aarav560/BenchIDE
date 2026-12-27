@@ -115,6 +115,25 @@ pub fn create(parent: &Path, name: &str, text: &str) -> Result<Sketch, String> {
     open(&folder)
 }
 
+/// Reads one source file, wherever it is.
+pub fn read(path: &Path) -> Result<String, String> {
+    let known = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_none_or(|e| SOURCES.contains(&e) || e == "tpp");
+    if !known
+        || fs::metadata(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .len()
+            > MAX_FILE
+    {
+        return Err(format!("{} is not a source file.", path.display()));
+    }
+    fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Copies an example into `parent`, so that the original stays as it was. A copy made earlier is opened again.
 pub fn copy(example: &Path, parent: &Path) -> Result<Sketch, String> {
     let sketch = open(example)?;

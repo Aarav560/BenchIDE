@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -17,8 +17,19 @@ pub struct Settings {
     pub warnings: String,
     /// Extra board lists, added for this app only.
     pub board_lists: Vec<String>,
+    /// Panels the user added, by id.
+    pub panels: BTreeMap<String, Added>,
     /// Belongs to the window: open sketches, layout, chosen panels.
     pub ui: serde_json::Value,
+}
+
+/// A panel the user added, and what they allowed it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Added {
+    /// Its folder. A panel added from a folder stays there, so that its author can keep working on it.
+    pub folder: PathBuf,
+    pub allowed: Vec<String>,
 }
 
 pub struct Store {

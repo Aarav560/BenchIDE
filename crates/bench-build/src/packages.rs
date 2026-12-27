@@ -234,6 +234,12 @@ impl Catalog {
         Ok(all)
     }
 
+    /// The name and folder of every installed library.
+    pub async fn library_folders(&mut self) -> Result<Vec<(String, PathBuf)>, BuildError> {
+        let all = self.installed("").await?.into_iter().filter_map(|l| l.library);
+        Ok(all.map(|l| (l.name, PathBuf::from(l.install_dir))).collect())
+    }
+
     async fn installed(&mut self, fqbn: &str) -> Result<Vec<pb::InstalledLibrary>, BuildError> {
         let request = pb::LibraryListRequest {
             instance: Some(self.instance),

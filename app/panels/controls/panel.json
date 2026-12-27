@@ -1,0 +1,2 @@
+{ "id": "controls", "name": "Controls", "version": "1.0.0", "about": "Buttons, sliders and text fields that send to the board.",
+  "settings": [{ "id": "list", "name": "", "value": "" }], "permissions": ["send"] }

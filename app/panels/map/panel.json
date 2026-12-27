@@ -1,0 +1,4 @@
+{ "id": "map", "name": "GPS map", "version": "1.0.0", "about": "Draws the way on a map from OpenStreetMap.",
+  "inputs": [
+    { "id": "lat", "name": "Latitude", "matches": ["lat", "latitude"] }, { "id": "lon", "name": "Longitude", "matches": ["lon", "lng", "long", "longitude"] }],
+  "permissions": ["map"] }

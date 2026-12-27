@@ -1,0 +1,2 @@
+{ "id": "heatmap", "name": "Heatmap", "version": "1.0.0", "about": "Shows a grid of values, such as from a thermal camera. Print one line with a number for each cell, row after row.",
+  "settings": [{ "id": "columns", "name": "Columns (0: automatic)", "value": 0 }] }

@@ -1,0 +1,2 @@
+{ "id": "matrix", "name": "LED matrix", "version": "1.0.0", "about": "Shows a frame of light values as LEDs. Print one line with a number for each LED, row after row.",
+  "settings": [{ "id": "columns", "name": "Columns (0: automatic)", "value": 0 }, { "id": "bright", "name": "Full brightness is", "value": 0 }, { "id": "zigzag", "name": "Every second row runs backwards", "value": false }] }

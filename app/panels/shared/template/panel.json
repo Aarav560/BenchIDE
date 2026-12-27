@@ -1,0 +1,9 @@
+{
+  "id": "my-panel",
+  "name": "My panel",
+  "version": "1.0.0",
+  "about": "Shows the newest value as a large number.",
+  "inputs": [{ "id": "value", "name": "Value", "matches": ["value", "temp", "temperature"] }],
+  "settings": [{ "id": "unit", "name": "Unit", "value": "" }],
+  "permissions": []
+}

@@ -15,11 +15,14 @@ bench-build.workspace = true
 bench-ports.workspace = true
 bench-stream.workspace = true
 bench-upload.workspace = true
+include_dir = { version = "0.7.4", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2"
 tokio = { version = "1", features = ["sync", "macros", "rt", "time"] }
+ureq = { version = "3.6.1", default-features = false, features = ["rustls"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }

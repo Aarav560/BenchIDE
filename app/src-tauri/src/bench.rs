@@ -1,16 +1,16 @@
-//! The app without its window: one open sketch, one open port, one build at a time.
+//! The app without its window: several open ports, one build at a time.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bench_build::{
     BuildError, BuildService, Built, Catalog, Compiler, Diagnostic, Install, Job, LanguageServer, Lock, Section,
 };
-use bench_ports::{PortError, PortManager, Session};
+use bench_ports::{Event, PortError, PortManager, Recorder, Recording, Session};
 use bench_stream::{Format, serial_baud};
 use bench_upload::esp::BAUD_RATES;
 use bench_upload::{
@@ -18,7 +18,7 @@ use bench_upload::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::boards::{Ports, SIMULATOR};
+use crate::boards::{self, Board, Ports};
 use crate::feed::{self, Batch};
 use crate::settings::Store;
 
@@ -89,6 +89,11 @@ impl From<BuildError> for Problem {
 pub struct Work {
     pub sketch: PathBuf,
     pub fqbn: String,
+    #[serde(default)]
+    pub port: String,
+    /// The serial speed, if the user chose one by hand.
+    #[serde(default)]
+    pub speed: Option<u32>,
     /// The editor's text for every file, by name.
     pub files: HashMap<String, String>,
     /// The profile of `sketch.yaml` to build with, if the user agreed to use the pinned versions.
@@ -186,16 +191,21 @@ struct Builder {
     pinned: Option<(PathBuf, String, Compiler)>,
 }
 
-#[derive(Default)]
+/// The open ports by name.
+type Connections = HashMap<String, Connection>;
+
 struct Connection {
-    session: Option<Session>,
+    session: Session,
     /// Counts connections, so that an old feed knows it has been replaced.
     number: u64,
+    recording: Option<Arc<AtomicBool>>,
 }
 
 pub struct Bench {
+    boards: Ports,
     ports: PortManager,
-    connection: Arc<Mutex<Connection>>,
+    connections: Arc<Mutex<Connections>>,
+    opened: AtomicU64,
     builder: tokio::sync::Mutex<Builder>,
     /// The newest background build asked for. Older ones that are still waiting give up.
     latest: AtomicU64,
@@ -205,15 +215,24 @@ pub struct Bench {
     data: PathBuf,
 }
 
+fn stop(recording: Option<Arc<AtomicBool>>) {
+    if let Some(on) = recording {
+        on.store(false, Ordering::Relaxed);
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Bench {
     pub fn new(data: PathBuf) -> Self {
+        let boards = Ports::default();
         Bench {
-            ports: PortManager::new(Ports::default()),
-            connection: Arc::default(),
+            ports: PortManager::new(boards.clone()),
+            boards,
+            connections: Arc::default(),
+            opened: AtomicU64::new(0),
             builder: tokio::sync::Mutex::default(),
             latest: AtomicU64::new(0),
             catalog: Mutex::default(),
@@ -221,6 +240,10 @@ impl Bench {
             store: Store::load(&data.join("settings.json")),
             data,
         }
+    }
+
+    pub fn data(&self) -> &Path {
+        &self.data
     }
 
     // ---- serial
@@ -234,45 +257,94 @@ impl Bench {
         format: Option<Format>,
         mut send: impl FnMut(Batch) -> bool + Send + 'static,
     ) -> Result<u32, Problem> {
-        self.disconnect();
+        self.disconnect(port);
         let baud = speed.unwrap_or_else(|| baud(source));
         let session = self.ports.open(port, baud)?;
         let events = session.subscribe(BACKLOG);
-        let number = {
-            let mut connection = lock(&self.connection);
-            connection.session = Some(session);
-            connection.number += 1;
-            connection.number
+        let number = self.opened.fetch_add(1, Ordering::Relaxed);
+        let connection = Connection {
+            session,
+            number,
+            recording: None,
         };
-        let connection = Arc::downgrade(&self.connection);
+        lock(&self.connections).insert(port.into(), connection);
+        let (all, port) = (Arc::downgrade(&self.connections), port.to_string());
         std::thread::spawn(move || {
-            let current = || connection.upgrade().is_some_and(|c| lock(&c).number == number);
+            let current = || {
+                all.upgrade()
+                    .is_some_and(|all| lock(&all).get(&port).is_some_and(|c| c.number == number))
+            };
             feed::run(&events, format, |batch| current() && send(batch), current);
-            if let Some(connection) = connection.upgrade() {
-                let mut connection = lock(&connection);
-                if connection.number == number {
-                    connection.session = None;
+            if let Some(all) = all.upgrade() {
+                let mut all = lock(&all);
+                if all.get(&port).is_some_and(|c| c.number == number)
+                    && let Some(closed) = all.remove(&port)
+                {
+                    stop(closed.recording);
                 }
             }
         });
         Ok(baud)
     }
 
-    pub fn disconnect(&self) {
-        let mut connection = lock(&self.connection);
-        connection.session = None;
-        connection.number += 1;
+    pub fn disconnect(&self, port: &str) {
+        if let Some(closed) = lock(&self.connections).remove(port) {
+            stop(closed.recording);
+        }
     }
 
-    pub fn send(&self, text: &str) -> Result<(), Problem> {
-        Ok(self.session()?.write(text.as_bytes())?)
+    pub fn send(&self, port: &str, text: &str) -> Result<(), Problem> {
+        Ok(self.session(port)?.write(text.as_bytes())?)
     }
 
-    fn session(&self) -> Result<Session, Problem> {
-        lock(&self.connection)
-            .session
-            .clone()
+    fn session(&self, port: &str) -> Result<Session, Problem> {
+        lock(&self.connections)
+            .get(port)
+            .map(|c| c.session.clone())
             .ok_or_else(|| "No board is connected.".to_string().into())
+    }
+
+    /// Writes everything that arrives to a file, with its time, until [`Self::stop_recording`].
+    pub fn record(&self, port: &str, path: &Path) -> Result<(), Problem> {
+        let session = self.session(port)?;
+        let events = session.subscribe(BACKLOG);
+        let failed = |e: std::io::Error| Problem::from(format!("The recording could not be written: {e}"));
+        let file = std::io::BufWriter::new(fs::File::create(path).map_err(failed)?);
+        let mut recorder = Recorder::new(file, session.baud()).map_err(failed)?;
+        let on = Arc::new(AtomicBool::new(true));
+        if let Some(connection) = lock(&self.connections).get_mut(port) {
+            stop(connection.recording.replace(Arc::clone(&on)));
+        }
+        std::thread::spawn(move || {
+            while on.load(Ordering::Relaxed) {
+                match events.next(Duration::from_millis(200)) {
+                    Some(Event::Data { at, bytes }) if recorder.add(at, &bytes).is_err() => return,
+                    Some(Event::Closed(_)) => return,
+                    _ => {}
+                }
+            }
+        });
+        Ok(())
+    }
+
+    pub fn stop_recording(&self, port: &str) {
+        if let Some(connection) = lock(&self.connections).get_mut(port) {
+            stop(connection.recording.take());
+        }
+    }
+
+    /// Adds a recording to the list of boards. Connecting to it plays it, over and over.
+    pub fn replay(&self, path: &Path) -> Result<String, Problem> {
+        let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let recording = Recording::load(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        Ok(self.boards.replay(&name, recording))
+    }
+
+    pub fn list_boards(&self) -> Result<Vec<Board>, Problem> {
+        let mut boards = boards::describe(bench_ports::list_ports()?, &self.store.get().boards);
+        boards.extend(self.boards.replays());
+        Ok(boards)
     }
 
     // ---- building
@@ -486,27 +558,28 @@ impl Bench {
     pub async fn program(&self, work: &Work, programmer: &str) -> Result<(), Problem> {
         let mut builder = self.builder.lock().await;
         let build = self.build(&mut builder, work, |_| {}).await?.folder;
-        self.with_programmer(&work.fqbn, build, programmer, |cli, session| {
+        self.with_programmer(&work.port, &work.fqbn, build, programmer, |cli, session| {
             cli.upload(session, &mut |_| {}).map(drop)
         })
         .await
     }
 
     /// Changes fuses. The window asks twice before it calls this.
-    pub async fn burn_bootloader(&self, fqbn: &str, programmer: &str) -> Result<(), Problem> {
-        self.with_programmer(fqbn, PathBuf::new(), programmer, CliUploader::burn_bootloader)
+    pub async fn burn_bootloader(&self, port: &str, fqbn: &str, programmer: &str) -> Result<(), Problem> {
+        self.with_programmer(port, fqbn, PathBuf::new(), programmer, CliUploader::burn_bootloader)
             .await
     }
 
     async fn with_programmer(
         &self,
+        port: &str,
         fqbn: &str,
         build: PathBuf,
         programmer: &str,
         act: impl FnOnce(&CliUploader, &Session) -> Result<(), UploadError> + Send + 'static,
     ) -> Result<(), Problem> {
-        let session = self.session()?;
-        if session.port() == SIMULATOR {
+        let session = self.session(port)?;
+        if boards::is_simulated(session.port()) {
             return Err("The simulated board has no programmer.".to_string().into());
         }
         let cli = CliUploader {
@@ -563,15 +636,13 @@ impl Bench {
         // Held until the end: `arduino-cli` may read the build folder while uploading.
         let mut builder = self.builder.lock().await;
         let image = self.build(&mut builder, work, on_step.clone()).await?.image;
-        let source = main_source(work);
-        self.flash(&work.sketch, &work.fqbn, image, baud(&source), on_step)
-            .await
+        self.flash(work, image, on_step).await
     }
 
     /// "Uploads" to the simulator, which plays its recording whatever the sketch says.
-    pub async fn simulate(&self, on_step: impl Fn(Step)) -> Result<Uploaded, Problem> {
-        let session = self.session()?;
-        if session.port() != SIMULATOR {
+    pub async fn simulate(&self, port: &str, on_step: impl Fn(Step)) -> Result<Uploaded, Problem> {
+        let session = self.session(port)?;
+        if !boards::is_simulated(port) {
             return Err("The simulator is not connected.".to_string().into());
         }
         pretend(&session, on_step).await
@@ -598,17 +669,10 @@ impl Bench {
         let (board, files) = read()
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "That build is no longer stored.".to_string())?;
-        if board != self.board_key(&work.fqbn)? {
+        if board != format!("{}@{}", work.fqbn, work.port) {
             return Err("That build was made for another board or port.".to_string().into());
         }
-        self.flash(
-            &work.sketch,
-            &work.fqbn,
-            Image::Files(files),
-            baud(&main_source(work)),
-            on_step,
-        )
-        .await
+        self.flash(work, Image::Files(files), on_step).await
     }
 
     fn history(&self, sketch: &std::path::Path) -> History {
@@ -621,24 +685,18 @@ impl Bench {
         History::new(self.data.join("builds").join(format!("{name}-{hash:016x}")))
     }
 
-    fn board_key(&self, fqbn: &str) -> Result<String, Problem> {
-        Ok(format!("{fqbn}@{}", self.session()?.port()))
-    }
-
     async fn flash(
         &self,
-        sketch: &std::path::Path,
-        fqbn: &str,
+        work: &Work,
         image: Image,
-        baud: u32,
         on_step: impl Fn(Step) + Send + 'static,
     ) -> Result<Uploaded, Problem> {
-        let session = self.session()?;
-        let key = self.board_key(fqbn)?;
-        let history = self.history(sketch);
-        let port = session.port().to_string();
+        let session = self.session(&work.port)?;
+        let (fqbn, port) = (work.fqbn.clone(), work.port.clone());
+        let key = format!("{fqbn}@{port}");
+        let history = self.history(&work.sketch);
+        let baud = work.speed.unwrap_or_else(|| baud(&main_source(work)));
         let fastest = self.store.get().speeds.get(&port).copied().unwrap_or(BAUD_RATES[0]);
-        let fqbn = fqbn.to_string();
         // Uploading blocks, so it gets a thread where that is allowed.
         let (report, seconds) = tokio::task::spawn_blocking(move || -> Result<(Report, f32), Problem> {
             let began = std::time::Instant::now();
@@ -806,6 +864,7 @@ fn baud(source: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boards::SIMULATOR;
     use std::sync::mpsc;
 
     fn bench(name: &str) -> Bench {
@@ -838,8 +897,8 @@ mod tests {
         // The old thread ends and drops its sender.
         while old.recv_timeout(Duration::from_secs(3)).is_ok() {}
         assert_eq!(old.try_recv(), Err(mpsc::TryRecvError::Disconnected));
-        bench.disconnect();
-        assert!(bench.send("x").unwrap_err().message.contains("No board"));
+        bench.disconnect(SIMULATOR);
+        assert!(bench.send(SIMULATOR, "x").unwrap_err().message.contains("No board"));
     }
 
     #[tokio::test]
@@ -851,7 +910,10 @@ mod tests {
             .unwrap();
         let steps = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&steps);
-        let done = bench.simulate(move |s| lock(&seen).push(s.phase)).await.unwrap();
+        let done = bench
+            .simulate(SIMULATOR, move |s| lock(&seen).push(s.phase))
+            .await
+            .unwrap();
         assert!(done.simulated);
         let mut phases = lock(&steps).clone();
         phases.dedup();
@@ -860,6 +922,47 @@ mod tests {
         while batches.recv_timeout(Duration::from_secs(1)).unwrap().state != Some(feed::State::Resumed) {
             assert!(std::time::Instant::now() < end);
         }
+    }
+
+    #[test]
+    fn a_recording_plays_like_a_board_next_to_the_simulator() {
+        let bench = bench("record");
+        fs::create_dir_all(&bench.data).unwrap();
+        let file = bench.data.join("sweep.benchrec");
+        let (sender, batches) = mpsc::channel();
+        bench
+            .connect(SIMULATOR, "", None, None, move |b| sender.send(b).is_ok())
+            .unwrap();
+        bench.record(SIMULATOR, &file).unwrap();
+        for _ in 0..30 {
+            batches.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        bench.stop_recording(SIMULATOR);
+        std::thread::sleep(Duration::from_millis(300));
+        let port = bench.replay(&file).unwrap();
+        assert_eq!(port, "Recording sweep");
+        assert!(
+            bench
+                .list_boards()
+                .unwrap()
+                .iter()
+                .any(|b| b.port == port && b.simulated)
+        );
+        let (sender, replayed) = mpsc::channel();
+        bench
+            .connect(&port, "", None, None, move |b| sender.send(b).is_ok())
+            .unwrap();
+        assert!(
+            replayed
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .text
+                .contains(',')
+        );
+        // The first board is still connected.
+        while batches.try_recv().is_ok() {}
+        batches.recv_timeout(Duration::from_secs(3)).unwrap();
+        fs::remove_dir_all(&bench.data).unwrap();
     }
 
     #[test]

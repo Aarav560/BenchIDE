@@ -1,0 +1,2 @@
+{ "id": "gauges", "name": "Gauges", "version": "1.0.0", "about": "One dial for each value, with the range it has seen.",
+  "settings": [{ "id": "low", "name": "Scale starts at (empty: automatic)", "value": "" }, { "id": "high", "name": "Scale ends at (empty: automatic)", "value": "" }] }
