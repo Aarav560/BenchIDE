@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const shots = process.argv[2];
 if (shots) mkdirSync(shots, { recursive: true });
@@ -22,7 +23,7 @@ async function call(method, path, body) {
 }
 let session;
 async function open() {
-  const options = { binary: resolve('../target/debug/bench-app') };
+  const options = { binary: fileURLToPath(new URL('../../target/debug/bench-app', import.meta.url)) };
   const made = await call('POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': options } } });
   session = `/session/${made.sessionId}`;
   await until(() => $text('#status').then((t) => t.length > 3), 'the app to start');
@@ -59,7 +60,7 @@ async function check(name, test) {
 }
 
 try {
-  await wait(400);
+  for (let i = 0; i < 50 && !(await call('GET', '/status').catch(() => null)); i++) await wait(200);
   await open();
 
   await check('first start opens the radar example on the simulator', async () => {
@@ -107,7 +108,7 @@ try {
   await check('typing is saved and Serial, Plot and Pins open', async () => {
     await js('document.querySelector(".monaco-editor textarea, .monaco-editor .native-edit-context").focus()');
     await keys('\uE011', CTRL); // Home: to the top of the file
-    await keys('// hello');
+    await keys('// hello' + ENTER);
     await until(async () => readFileSync(sketch, 'utf8').startsWith('// hello'), 'the file on disk');
     for (const [name, shows] of [['Serial', 'pre'], ['Plot', '#legend b'], ['Pins', 'dt']]) {
       await click(`#tiles [aria-label=${name}]`);
@@ -123,6 +124,7 @@ try {
     await until(() => has('#cmd input'), 'the bar');
     await keys('verify');
     await until(() => js('return document.querySelectorAll("#list button").length === 1'), 'one match');
+    await wait(500);
     await shot('5-commands');
     await keys(ENTER);
     await until(() => js('return !document.querySelector("#run").disabled'), 'the compiler to answer', 40000);
@@ -130,6 +132,21 @@ try {
     console.log(`      status: ${text.replaceAll('\n', ' ')}`);
     await shot('6-verify');
     assert.match(text, /not installed|not found|Compiled/);
+  });
+
+  await check('a real mistake is shown at its line (needs the Uno compiler)', async () => {
+    if (!/Compiled/.test(await $text('#status'))) return console.log('      skipped: no compiler');
+    await js('document.querySelector(".monaco-editor textarea, .monaco-editor .native-edit-context").focus()');
+    await keys('\uE010', CTRL); // End: to the bottom of the file
+    await keys('int x = 1 int y;');
+    await click('#run');
+    await until(() => has('.errpill'), 'the error', 40000);
+    await wait(500);
+    await shot('7-error');
+    assert.match(await $text('#status'), /Not uploaded\. Line \d+ has an error/);
+    await keys('z', CTRL);
+    await until(() => js('return !document.querySelector(".errpill")'), 'the error to go');
+    await until(async () => !readFileSync(sketch, 'utf8').includes('int y;'), 'the undone text on disk');
   });
 
   await check('everything is back after a restart', async () => {
