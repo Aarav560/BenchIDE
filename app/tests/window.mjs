@@ -3,7 +3,7 @@
 // Needs the package webkit2gtk-driver. Uses a data folder of its own.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,7 @@ async function keys(text, modifier) {
 const CTRL = '\uE009', ENTER = '\uE007';
 const sketch = join(data, 'io.github.aarav560.benchide/sketches/radar/radar.ino');
 
+let compiler = false;
 const failed = [];
 async function check(name, test) {
   try {
@@ -153,6 +154,7 @@ try {
     await until(() => js('return !document.querySelector("#run").disabled'), 'the compiler to answer', 40000);
     const text = await $text('#status');
     console.log(`      status: ${text.replaceAll('\n', ' ')}`);
+    compiler = text.startsWith('Compiled');
     await shot('6-verify');
     assert.match(text, /not installed|not found|Compiled/);
   });
@@ -193,8 +195,59 @@ try {
     assert.equal(readFileSync(sketch, 'utf8'), before);
   });
 
+  await check('the compiled program is exported (needs the Uno compiler)', async () => {
+    if (!compiler) return console.log('      skipped: no compiler');
+    await keys('k', CTRL);
+    await until(() => has('#cmd input'), 'the bar');
+    await keys('export the' + ENTER);
+    await until(() => $text('#status').then((t) => t.includes('compiled program is in')), 'the export', 40000);
+    const build = join(sketch, '../build');
+    assert.ok(existsSync(build) && readdirSync(build, { recursive: true }).some((f) => String(f).endsWith('.hex')));
+  });
+
+  await check('an assistant talks to the app through --mcp, and a refusal reaches it', async () => {
+    await click('#tiles [aria-label=Settings]');
+    await until(() => has('input[type=checkbox]'), 'the settings');
+    await js('[...document.querySelectorAll("label")].find((l) => l.innerText.includes("Let an assistant")).querySelector("input").click()');
+    await until(() => $text('#page code').then((t) => t.includes('claude mcp add')), 'the command to copy');
+    const app = spawn(fileURLToPath(new URL('../../target/debug/bench-app', import.meta.url)), ['--mcp'], { env, stdio: ['pipe', 'pipe', 'inherit'] });
+    const answers = new Map();
+    let rest = '';
+    app.stdout.on('data', (d) => {
+      const lines = (rest + d).split('\n');
+      rest = lines.pop();
+      for (const l of lines) { const m = JSON.parse(l); answers.set(m.id, m); }
+    });
+    const tell = (m) => app.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
+    const ask = async (id, method, params) => {
+      tell({ id, method, params });
+      await until(async () => answers.has(id), `an answer to ${method}`, 30000);
+      return answers.get(id).result;
+    };
+    try {
+      await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+      tell({ method: 'notifications/initialized' });
+      const { tools } = await ask(2, 'tools/list', {});
+      assert.equal(tools.length, 12);
+      const project = await ask(3, 'tools/call', { name: 'read_project', arguments: {} });
+      assert.match(project.content[0].text, /trigPin/);
+      const serial = await ask(4, 'tools/call', { name: 'read_serial', arguments: { lines: 5 } });
+      assert.match(serial.content[0].text, /\d/);
+      tell({ id: 5, method: 'tools/call', params: { name: 'upload', arguments: {} } });
+      await until(() => has('.ask'), 'the question');
+      await shot('10-assistant');
+      assert.ok(!answers.has(5));
+      await js('[...document.querySelectorAll(".ask button")].find((b) => b.innerText === "Refuse").click()');
+      await until(async () => answers.has(5), 'the refusal');
+      assert.equal(answers.get(5).result.isError, true);
+    } finally {
+      app.kill();
+    }
+    await js('document.querySelector("[aria-label=\\"Close settings\\"]").click()');
+  });
+
   await check('a real mistake is shown at its line (needs the Uno compiler)', async () => {
-    if (!/Compiled/.test(await $text('#status'))) return console.log('      skipped: no compiler');
+    if (!compiler) return console.log('      skipped: no compiler');
     const before = readFileSync(sketch, 'utf8');
     await js('document.querySelector(".monaco-editor textarea, .monaco-editor .native-edit-context").focus()');
     await keys('\uE010', CTRL); // End: to the bottom of the file
