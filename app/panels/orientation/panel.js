@@ -49,7 +49,7 @@ export default function (panel) {
     const size = Math.min(w / 4.2, (h - 40) / 3.4);
     const place = (p) => { const q = look(p); const s = size * (6 / (6 + q.depth)); return [w / 2 + q.x * s, (h - 30) / 2 + q.y * s, q.depth]; };
     g.lineJoin = 'round';
-    g.strokeStyle = '#ffffff17';
+    g.strokeStyle = panel.ink(0.09);
     g.beginPath();
     for (let i = -3; i <= 3; i++)
       for (const [a, b] of [[[i, -3, -1.3], [i, 3, -1.3]], [[-3, i, -1.3], [3, i, -1.3]]]) {

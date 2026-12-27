@@ -11,6 +11,10 @@ export const panel = {
   root: document.body,
   /** The colour of the project, as [red, green, blue]. */
   tint: [169, 188, 255],
+  /** The colour of text and lines, as [red, green, blue]: light on dark themes, dark on the light one. */
+  text: [242, 242, 243],
+  /** `text` as a CSS colour, as strong as `alpha`. */
+  ink: (alpha = 1) => `rgb(${panel.text.join(' ')} / ${alpha})`,
   /** True when the user wants no animation. */
   reduced: false,
   /** True while a board is connected. */
@@ -77,7 +81,7 @@ export const panel = {
 
   /**
    * Fills a canvas with dots. `level(x, y, w, h)` gives the density of a cell: 0 to 1 is a share of tinted dots,
-   * 1 to 2 mixes in white. Each dot is 2 pixels wide.
+   * 1 to 2 mixes in the colour of text. Each dot is 2 pixels wide.
    */
   dots(canvas, width, height, level) {
     const [w, h] = [Math.max(1, Math.ceil(width / 2)), Math.max(1, Math.ceil(height / 2))];
@@ -87,13 +91,13 @@ export const panel = {
       canvas.image = canvas.getContext('2d').createImageData(w, h);
       canvas.pixels = new Uint32Array(canvas.image.data.buffer);
     }
-    const [r, g, b] = panel.tint;
-    const tint = ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+    const colour = ([r, g, b]) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+    const [tint, ink] = [colour(panel.tint), colour(panel.text)];
     for (let y = 0, i = 0; y < h; y++)
       for (let x = 0; x < w; x++, i++) {
         const v = level(x, y, w, h);
         const t = BAYER[(y & 7) * 8 + (x & 7)];
-        canvas.pixels[i] = v > 1 ? (v - 1 > t ? 0xffffffff : tint) : v > t ? tint : 0;
+        canvas.pixels[i] = v > 1 ? (v - 1 > t ? ink : tint) : v > t ? tint : 0;
       }
     canvas.getContext('2d').putImageData(canvas.image, 0, 0);
   },
@@ -125,7 +129,11 @@ const BAYER = (() => {
 const tell = (what, value) => listeners[what]?.forEach((f) => f(value));
 
 const heard = {
-  state({ tint, reduced, connected, settings, now }) {
+  state({ tint, look, reduced, connected, settings, now }) {
+    if (look) {
+      for (const [name, value] of Object.entries(look)) document.documentElement.style.setProperty(name, value);
+      panel.text = look['--a'].split(' ').map(Number);
+    }
     if (now !== undefined) shift = performance.now() - now;
     if (tint) {
       panel.tint = tint;
@@ -142,11 +150,11 @@ const heard = {
   text: ({ text }) => tell('text', text),
   clear: () => tell('clear'),
   ping: () => post({ do: 'pong' }),
-  async tile({ id, png, error }) {
+  tile({ id, png, error }) {
     const { done, fail } = waiting.get(id) ?? {};
     waiting.delete(id);
     if (error) fail?.(new Error(error));
-    else done?.(await createImageBitmap(new Blob([png], { type: 'image/png' })));
+    else createImageBitmap(new Blob([png], { type: 'image/png' })).then(done, fail);
   },
 };
 addEventListener('message', (e) => {

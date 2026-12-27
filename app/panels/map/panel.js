@@ -65,8 +65,8 @@ export default function (panel) {
     if (!centre) return;
     const size = TILE * 2 ** z;
     const [left, top] = [centre[0] * size - w / 2, centre[1] * size - h / 2];
-    // The map is white; turned over and dimmed it fits the app.
-    g.filter = 'invert(1) hue-rotate(180deg) grayscale(.75) brightness(.8)';
+    // The map is white; on a dark theme it is turned over and dimmed.
+    g.filter = panel.text[0] > 128 ? 'invert(1) hue-rotate(180deg) grayscale(.75) brightness(.8)' : 'grayscale(.4)';
     for (let x = Math.floor(left / TILE); x * TILE < left + w; x++)
       for (let y = Math.max(0, Math.floor(top / TILE)); y * TILE < top + h && y < 2 ** z; y++) {
         const image = tile(z, ((x % 2 ** z) + 2 ** z) % 2 ** z, y);
@@ -82,13 +82,13 @@ export default function (panel) {
     g.stroke();
     const last = way.at(-1);
     if (last) {
-      g.fillStyle = '#fff';
+      g.fillStyle = panel.ink();
       g.beginPath();
       g.arc(last[0] * size - left, last[1] * size - top, 6, 0, 7);
       g.fill();
     }
     if (trouble) {
-      g.fillStyle = '#a0a0a6';
+      g.fillStyle = panel.ink(0.65);
       g.font = '13px "Inter Variable"';
       g.fillText(trouble, 18, 16);
     }

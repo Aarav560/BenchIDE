@@ -1,0 +1,7 @@
+{
+  "id": "plot-example",
+  "name": "Plot example",
+  "version": "1.0.0",
+  "about": "A line plot of every value, in 50 lines.",
+  "settings": [{ "id": "seconds", "name": "Seconds shown", "value": 12 }]
+}

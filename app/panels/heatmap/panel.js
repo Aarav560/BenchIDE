@@ -39,8 +39,8 @@ export default function (panel) {
       const v = (at(ix, iy) * (1 - tx) + at(ix + 1, iy) * tx) * (1 - ty) + (at(ix, iy + 1) * (1 - tx) + at(ix + 1, iy + 1) * tx) * ty;
       return 2 * Math.min(1, Math.max(0, (v - range[0]) / span)) ** 1.15;
     });
-    low.textContent = `Dark is ${short(min)}`;
-    high.textContent = `White is ${short(max)}`;
+    low.textContent = `Darkest is ${short(min)}`;
+    high.textContent = `Brightest is ${short(max)}`;
     point.textContent = hover ? short(at(Math.floor(hover[0] / cell), Math.floor(hover[1] / cell))) : '';
   });
 }

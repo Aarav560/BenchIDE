@@ -28,12 +28,12 @@ export default function (panel) {
       const x = panel.settings.zigzag && y % 2 ? columns - 1 - (i % columns) : i % columns;
       const [cx, cy] = [left + (x + 0.5) * cell, top + (y + 0.5) * cell];
       const on = glow[i];
-      g.fillStyle = '#ffffff0d';
+      g.fillStyle = panel.ink(0.05);
       g.beginPath();
       g.arc(cx, cy, cell * 0.36, 0, 7);
       g.fill();
       if (on < 0.01) return;
-      const [r, gr, b] = panel.tint.map((c) => Math.round(c + (255 - c) * on ** 3 * 0.8));
+      const [r, gr, b] = panel.tint.map((c, i) => Math.round(c + (panel.text[i] - c) * on ** 3 * 0.8));
       g.fillStyle = `rgb(${r} ${gr} ${b} / ${on})`;
       g.beginPath();
       g.arc(cx, cy, cell * 0.36, 0, 7);

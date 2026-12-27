@@ -1,0 +1,11 @@
+{
+  "id": "radar-example",
+  "name": "Radar example",
+  "version": "1.0.0",
+  "about": "A radar in 60 lines. It shows how a panel reads inputs, settings and the project's colour.",
+  "inputs": [
+    { "id": "angle", "name": "Angle", "matches": ["angle", "deg"] },
+    { "id": "distance", "name": "Distance", "matches": ["distance", "dist", "cm"] }
+  ],
+  "settings": [{ "id": "range", "name": "Range in cm", "value": 40 }]
+}
