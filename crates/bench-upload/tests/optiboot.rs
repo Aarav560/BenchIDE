@@ -125,10 +125,32 @@ impl Board {
     }
 }
 
+/// The cable: what the port manager opens.
 #[derive(Clone, Default)]
-struct Bench(Arc<Mutex<Board>>);
+struct Cable(Arc<Mutex<Board>>);
 
-impl Bench {
+/// One port manager for all uploads, as in the app: it waits for a port to be given back before opening it again.
+struct Bench {
+    cable: Cable,
+    ports: PortManager,
+}
+
+impl Default for Bench {
+    fn default() -> Self {
+        let cable = Cable::default();
+        let ports = PortManager::new(cable.clone());
+        Bench { cable, ports }
+    }
+}
+
+impl std::ops::Deref for Bench {
+    type Target = Cable;
+    fn deref(&self) -> &Cable {
+        &self.cable
+    }
+}
+
+impl Cable {
     fn set(&self, change: impl FnOnce(&mut Board)) -> &Self {
         change(&mut self.0.lock().unwrap());
         self
@@ -136,8 +158,11 @@ impl Bench {
     fn get<T>(&self, read: impl FnOnce(&Board) -> T) -> T {
         read(&self.0.lock().unwrap())
     }
+}
+
+impl Bench {
     fn session(&self) -> Session {
-        PortManager::new(self.clone()).open("COM3", 9600).unwrap()
+        self.ports.open("COM3", 9600).unwrap()
     }
     fn upload(&self, new: &[u8], old: Option<&[u8]>) -> Result<Report, UploadError> {
         let quick = Timing {
@@ -159,14 +184,14 @@ impl Bench {
     }
 }
 
-impl Opener for Bench {
+impl Opener for Cable {
     fn open(&self, _: &str, baud: u32) -> Result<Box<dyn Link>, PortError> {
         self.set(|b| b.baud = baud);
         Ok(Box::new(self.clone()))
     }
 }
 
-impl Link for Bench {
+impl Link for Cable {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let mut b = self.0.lock().unwrap();
         if b.unplug_after_writes.is_some_and(|n| b.writes >= n) {
