@@ -16,7 +16,7 @@ use tonic::transport::Channel;
 
 pub use props::Properties;
 
-#[allow(clippy::all, clippy::pedantic)]
+#[allow(clippy::all, clippy::pedantic, dead_code)]
 mod rpc {
     // The nesting mirrors the package names, because the generated code refers to its neighbours by path.
     pub mod cc {
@@ -193,6 +193,33 @@ impl BuildService {
             client: self.client.clone(),
             instance: self.instance,
         }
+    }
+
+    /// Adds board lists for this run only. The user's own configuration file is never changed.
+    pub async fn add_indexes(&mut self, urls: &[&str]) -> Result<(), BuildError> {
+        const KEY: &str = "board_manager.additional_urls";
+        let json = || "json".to_string();
+        let request = pb::SettingsGetValueRequest {
+            key: KEY.into(),
+            value_format: json(),
+        };
+        let current = self
+            .client
+            .settings_get_value(request)
+            .await
+            .map_err(other)?
+            .into_inner()
+            .encoded_value;
+        let mut all: Vec<String> = serde_json::from_str(&current).unwrap_or_default();
+        all.extend(urls.iter().map(|u| u.to_string()));
+        all.dedup();
+        let encoded_value = serde_json::to_string(&all).map_err(|e| BuildError::Other(e.to_string()))?;
+        let request = pb::SettingsSetValueRequest {
+            key: KEY.into(),
+            encoded_value,
+            value_format: json(),
+        };
+        self.client.settings_set_value(request).await.map_err(other).map(drop)
     }
 
     /// Downloads the board list and installs the platform that `fqbn` belongs to.
@@ -373,7 +400,7 @@ fn other(status: tonic::Status) -> BuildError {
     BuildError::Other(status.message().to_string())
 }
 
-/// Finds `arduino-cli`: next to our own program first, then on the PATH.
+/// Finds `arduino-cli`: next to our own program first, then on the PATH, then the copy inside an Arduino IDE.
 pub fn find_cli() -> Option<PathBuf> {
     let name = format!("arduino-cli{}", std::env::consts::EXE_SUFFIX);
     let beside = std::env::current_exe()

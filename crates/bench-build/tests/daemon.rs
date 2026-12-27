@@ -46,6 +46,21 @@ async fn a_missing_program_is_named() {
 }
 
 #[tokio::test]
+async fn board_lists_can_be_added_for_one_run() {
+    let Some(mut setup) = setup("lists").await else { return };
+    setup
+        .service
+        .add_indexes(&["https://example.com/package_a_index.json"])
+        .await
+        .unwrap();
+    setup
+        .service
+        .add_indexes(&["https://example.com/package_b_index.json"])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_board_that_is_not_installed_is_named() {
     let Some(setup) = setup("missing").await else { return };
     let job = setup.job("nobody:nothing:board", GOOD);

@@ -1,0 +1,28 @@
+[package]
+name = "bench-app"
+description = "The desktop app: a window around the engines"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+bench-build.workspace = true
+bench-ports.workspace = true
+bench-stream.workspace = true
+bench-upload.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2"
+tokio = { version = "1", features = ["sync", "macros", "rt", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[lints]
+workspace = true
