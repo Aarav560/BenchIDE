@@ -1,0 +1,13 @@
+// The message arduino-cli refers to, written out so that the build needs no other source.
+// Field numbers: https://cloud.google.com/apis/design/errors#error_model
+syntax = "proto3";
+
+package google.rpc;
+
+import "google/protobuf/any.proto";
+
+message Status {
+  int32 code = 1;
+  string message = 2;
+  repeated google.protobuf.Any details = 3;
+}
