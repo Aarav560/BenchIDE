@@ -13,6 +13,9 @@ pub struct Parser {
     buffer: Vec<u8>,
     /// Drop everything up to the next terminator: we may have joined mid-reading.
     skipping: bool,
+    /// Inside a line that starts with `~`: the app's pin helper, not the sketch's data.
+    helper: bool,
+    last: u8,
     header: Vec<String>,
     seen_csv: bool,
     bad: u64,
@@ -25,6 +28,8 @@ impl Parser {
             format,
             buffer: Vec::new(),
             skipping: false,
+            helper: false,
+            last: b'\n',
             header: Vec::new(),
             seen_csv: false,
             bad: 0,
@@ -36,6 +41,7 @@ impl Parser {
     pub fn joining(format: Format) -> Self {
         Parser {
             skipping: true,
+            last: 0,
             ..Parser::new(format)
         }
     }
@@ -52,6 +58,15 @@ impl Parser {
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Reading> {
         let mut out = Vec::new();
         for &byte in bytes {
+            let starts = std::mem::replace(&mut self.last, byte) == b'\n';
+            self.helper = if self.helper {
+                !starts || byte == b'~'
+            } else {
+                starts && byte == b'~'
+            };
+            if self.helper {
+                continue;
+            }
             if !self.ends_with(byte) {
                 if self.buffer.len() < MAX_READING {
                     self.buffer.push(byte);

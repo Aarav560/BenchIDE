@@ -228,3 +228,18 @@ fn finds_the_baud_rate() {
     assert_eq!(bauds("char*u=\"http://x\"; Serial.begin(4800);")["Serial"], 4800);
     assert!(bauds("Serial.begin(F_CPU / 16); lcd.begin(16, 2);").is_empty());
 }
+
+/// The pin helper prints lines of its own between the sketch's data.
+#[test]
+fn lines_of_the_pin_helper_are_not_data() {
+    let mut radar = Parser::new(Format::Radar);
+    let found = radar.push(b"14,20.\n~pins 10=1 A0=512 \r\n15,21.16,22.");
+    assert_eq!(found.len(), 3);
+    assert_eq!(found[1].fields[0].value, 15.0);
+    assert_eq!(radar.bad(), 0);
+    let mut text = String::new();
+    for i in 0..20 {
+        text += &format!("temp:{i}\r\n\n~pins 2=1 \r\n");
+    }
+    assert_eq!(detect(text.as_bytes()), Detection::Found(Format::Labels));
+}

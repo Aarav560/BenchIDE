@@ -19,6 +19,7 @@ const GOOD_SHARE: f64 = 0.9;
 /// Looks at the start of a stream. The first reading is ignored, since it may be cut off.
 pub fn detect(sample: &[u8]) -> Detection {
     let text = String::from_utf8_lossy(sample);
+    let text: String = text.split_inclusive('\n').filter(|l| !l.starts_with('~')).collect();
     match radar(&text) {
         Detection::Unknown => {}
         found => return found,
