@@ -115,6 +115,33 @@ pub fn create(parent: &Path, name: &str, text: &str) -> Result<Sketch, String> {
     open(&folder)
 }
 
+/// Copies an example into `parent`, so that the original stays as it was. A copy made earlier is opened again.
+pub fn copy(example: &Path, parent: &Path) -> Result<Sketch, String> {
+    let sketch = open(example)?;
+    let folder = parent.join(&sketch.name);
+    if !folder.exists() {
+        for file in &sketch.files {
+            save(&folder, &file.name, &file.text)?;
+        }
+    }
+    open(&folder)
+}
+
+/// Adds an empty file to a sketch.
+pub fn add_file(folder: &Path, name: &str) -> Result<(), String> {
+    let known = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| SOURCES.contains(&e));
+    if !known {
+        return Err("Give the file an ending that Arduino knows, such as .h, .cpp or .ino.".into());
+    }
+    if inside(folder, name)?.exists() {
+        return Err(format!("There is already a {name}."));
+    }
+    save(folder, name, "")
+}
+
 fn inside(folder: &Path, name: &str) -> Result<PathBuf, String> {
     let relative = Path::new(name);
     let plain = relative.components().all(|c| matches!(c, Component::Normal(_)));
@@ -131,6 +158,28 @@ fn inside(folder: &Path, name: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_example_is_copied_once_and_files_can_be_added() {
+        let root = std::env::temp_dir().join(format!("bench-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        create(&root.join("library"), "Sweep", "void loop() {}").unwrap();
+        let mine = copy(&root.join("library/Sweep"), &root.join("mine")).unwrap();
+        save(&mine.folder, "Sweep.ino", "changed").unwrap();
+        assert_eq!(
+            copy(&root.join("library/Sweep"), &root.join("mine")).unwrap().files[0].text,
+            "changed"
+        );
+        assert_eq!(
+            open(&root.join("library/Sweep")).unwrap().files[0].text,
+            "void loop() {}"
+        );
+        add_file(&mine.folder, "motor.h").unwrap();
+        assert!(add_file(&mine.folder, "motor.h").is_err());
+        assert!(add_file(&mine.folder, "run.exe").is_err());
+        assert!(add_file(&mine.folder, "../out.h").is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     fn temporary(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("bench-sketch-{name}-{}", std::process::id()));

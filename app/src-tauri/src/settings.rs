@@ -13,6 +13,10 @@ pub struct Settings {
     pub boards: HashMap<String, String>,
     /// The fastest reliable upload speed found for each port.
     pub speeds: HashMap<String, u32>,
+    /// How much the compiler warns about: `none`, `default`, `more` or `all`.
+    pub warnings: String,
+    /// Extra board lists, added for this app only.
+    pub board_lists: Vec<String>,
     /// Belongs to the window: open sketches, layout, chosen panels.
     pub ui: serde_json::Value,
 }

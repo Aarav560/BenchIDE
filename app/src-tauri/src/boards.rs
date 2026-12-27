@@ -39,6 +39,11 @@ fn from_usb(usb: (u16, u16)) -> Option<&'static str> {
     }
 }
 
+/// A board's name without the choices from its menus: `arduino:avr:nano:cpu=atmega328old` is a Nano.
+pub fn plain(fqbn: &str) -> &str {
+    fqbn.match_indices(':').nth(2).map_or(fqbn, |(at, _)| &fqbn[..at])
+}
+
 pub fn describe(ports: Vec<PortInfo>, picked: &HashMap<String, String>) -> Vec<Board> {
     let real = ports.into_iter().filter(|p| p.usb.is_some()).map(|p| {
         let fqbn = picked
@@ -47,7 +52,7 @@ pub fn describe(ports: Vec<PortInfo>, picked: &HashMap<String, String>) -> Vec<B
             .or_else(|| p.usb.and_then(from_usb).map(String::from));
         let known = fqbn
             .as_ref()
-            .and_then(|f| KNOWN.iter().find(|(k, _)| k == f))
+            .and_then(|f| KNOWN.iter().find(|(k, _)| *k == plain(f)))
             .map(|(_, name)| name.to_string());
         let name = known
             .or_else(|| fqbn.clone())

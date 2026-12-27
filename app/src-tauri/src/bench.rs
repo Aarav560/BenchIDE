@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bench_build::{BuildError, BuildService, Built, Diagnostic, Install, Job, Section};
+use bench_build::{
+    BuildError, BuildService, Built, Catalog, Compiler, Diagnostic, Install, Job, LanguageServer, Lock, Section,
+};
 use bench_ports::{PortError, PortManager, Session};
 use bench_stream::{Format, serial_baud};
 use bench_upload::esp::BAUD_RATES;
@@ -23,6 +25,11 @@ use crate::settings::Store;
 const ESP32_LIST: &str = "https://espressif.github.io/arduino-esp32/package_esp32_index.json";
 /// Unread serial data kept for the window: a few seconds even at 2 Mbaud.
 const BACKLOG: usize = 1 << 20;
+
+/// How Arduino's own examples are laid out. A `.clang-format` file in the sketch wins over this.
+const STYLE: &str = "BasedOnStyle: LLVM\nColumnLimit: 0\nIndentWidth: 2\nTabWidth: 2\nUseTab: Never\n\
+AllowShortFunctionsOnASingleLine: Empty\nIndentCaseLabels: true\nSortIncludes: Never\n\
+SpacesBeforeTrailingComments: 2\nKeepEmptyLinesAtTheStartOfBlocks: false\n";
 
 /// Something went wrong, in words for the user.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -84,16 +91,45 @@ pub struct Work {
     pub fqbn: String,
     /// The editor's text for every file, by name.
     pub files: HashMap<String, String>,
+    /// The profile of `sketch.yaml` to build with, if the user agreed to use the pinned versions.
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 impl Work {
-    fn job(&self) -> Job {
+    fn job(&self, warnings: String) -> Job {
         Job {
             sketch: self.sketch.clone(),
             fqbn: self.fqbn.clone(),
             unsaved: self.files.clone(),
+            warnings,
         }
     }
+}
+
+/// Something to install or remove.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "do")]
+pub enum Change {
+    Update,
+    AddLibrary {
+        id: String,
+        version: String,
+    },
+    RemoveLibrary {
+        id: String,
+    },
+    /// A `.zip` file or a Git address.
+    AddFrom {
+        source: String,
+    },
+    AddBoards {
+        id: String,
+        version: String,
+    },
+    RemoveBoards {
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -134,7 +170,10 @@ enum Image {
 #[derive(Clone)]
 struct Ready {
     job: Job,
+    profile: Option<String>,
     image: Image,
+    folder: PathBuf,
+    lock: Lock,
     compiled: Compiled,
 }
 
@@ -143,6 +182,8 @@ struct Builder {
     service: Option<BuildService>,
     /// The last build. The compiler keeps one folder per sketch, so only this one still exists.
     ready: Option<Ready>,
+    /// A compiler that sees only the pinned versions, and the text of the `sketch.yaml` it was made from.
+    pinned: Option<(PathBuf, String, Compiler)>,
 }
 
 #[derive(Default)]
@@ -158,6 +199,8 @@ pub struct Bench {
     builder: tokio::sync::Mutex<Builder>,
     /// The newest background build asked for. Older ones that are still waiting give up.
     latest: AtomicU64,
+    catalog: Mutex<Option<Catalog>>,
+    language: tokio::sync::Mutex<Option<LanguageServer>>,
     pub store: Store,
     data: PathBuf,
 }
@@ -173,6 +216,8 @@ impl Bench {
             connection: Arc::default(),
             builder: tokio::sync::Mutex::default(),
             latest: AtomicU64::new(0),
+            catalog: Mutex::default(),
+            language: tokio::sync::Mutex::default(),
             store: Store::load(&data.join("settings.json")),
             data,
         }
@@ -180,16 +225,17 @@ impl Bench {
 
     // ---- serial
 
-    /// Opens a port at the speed the sketch uses and sends what arrives to `send`, from a thread of its own.
+    /// Opens a port at the speed the sketch uses, or at `speed` if the user chose one, and sends what arrives to `send`, from a thread of its own.
     pub fn connect(
         &self,
         port: &str,
         source: &str,
+        speed: Option<u32>,
         format: Option<Format>,
         mut send: impl FnMut(Batch) -> bool + Send + 'static,
     ) -> Result<u32, Problem> {
         self.disconnect();
-        let baud = baud(source);
+        let baud = speed.unwrap_or_else(|| baud(source));
         let session = self.ports.open(port, baud)?;
         let events = session.subscribe(BACKLOG);
         let number = {
@@ -249,33 +295,35 @@ impl Bench {
     }
 
     async fn build(&self, builder: &mut Builder, work: &Work, on_step: impl Fn(Step)) -> Result<Ready, Problem> {
-        let job = work.job();
+        let job = work.job(self.store.get().warnings);
         if let Some(ready) = &builder.ready
             && ready.job == job
+            && ready.profile == work.profile
         {
             let mut ready = ready.clone();
             ready.compiled.reused = true;
             return Ok(ready);
         }
         builder.ready = None;
-        on_step(Step {
-            phase: "Compiling",
-            part: 0.0,
-        });
-        let mut compiler = service(builder).await?.compiler();
-        let result = compiler
-            .compile(&job, |p| {
-                on_step(Step {
-                    phase: "Compiling",
-                    part: p / 100.0,
-                })
+        let step = |part| {
+            on_step(Step {
+                phase: "Compiling",
+                part,
             })
-            .await;
+        };
+        step(0.0);
+        let mut compiler = match &work.profile {
+            Some(profile) => self.pinned(builder, &work.sketch, profile, |_| {}).await?,
+            None => self.service(builder).await?.compiler(),
+        };
+        let result = compiler.compile(&job, |p| step(p / 100.0)).await;
         if result
             .as_ref()
             .is_err_and(|e| matches!(e, BuildError::Other(m) if m.contains("transport")))
         {
-            builder.service = None; // the daemon died; the next build starts a new one
+            // The daemon died; the next build starts a new one.
+            (builder.service, builder.pinned) = (None, None);
+            *lock(&self.catalog) = None;
         }
         let built = result?;
         let image = image(&built, &job)?;
@@ -284,7 +332,14 @@ impl Bench {
             warnings: built.warnings,
             reused: false,
         };
-        let ready = Ready { job, image, compiled };
+        let ready = Ready {
+            job,
+            profile: work.profile.clone(),
+            image,
+            folder: built.folder,
+            lock: built.lock,
+            compiled,
+        };
         builder.ready = Some(ready.clone());
         Ok(ready)
     }
@@ -293,11 +348,208 @@ impl Bench {
     pub async fn install(&self, fqbn: &str, on_step: impl FnMut(Install)) -> Result<(), Problem> {
         let mut builder = self.builder.lock().await;
         builder.ready = None;
-        let service = service(&mut builder).await?;
-        if fqbn.starts_with("esp32:") {
-            service.add_indexes(&[ESP32_LIST]).await?;
+        Ok(self.service(&mut builder).await?.install(fqbn, on_step).await?)
+    }
+
+    async fn service<'a>(&self, builder: &'a mut Builder) -> Result<&'a mut BuildService, Problem> {
+        if builder.service.is_none() {
+            let cli = bench_build::find_cli().ok_or(BuildError::NoCompiler)?;
+            let mut service = BuildService::start(&cli, None).await?;
+            // The ESP32's list is always there, so that its boards can be found by searching.
+            let mut lists = self.store.get().board_lists;
+            lists.push(ESP32_LIST.into());
+            service
+                .add_indexes(&lists.iter().map(String::as_str).collect::<Vec<_>>())
+                .await?;
+            service.reload().await?;
+            *lock(&self.catalog) = Some(service.catalog());
+            builder.service = Some(service);
         }
-        Ok(service.install(fqbn, on_step).await?)
+        builder.service.as_mut().ok_or_else(|| BuildError::NoCompiler.into())
+    }
+
+    // ---- boards, libraries and pinned versions
+
+    /// For looking things up. It does not wait for a running build, except to start the service.
+    pub async fn catalog(&self) -> Result<Catalog, Problem> {
+        if let Some(catalog) = lock(&self.catalog).clone() {
+            return Ok(catalog);
+        }
+        let mut builder = self.builder.lock().await;
+        Ok(self.service(&mut builder).await?.catalog())
+    }
+
+    /// Installs, removes or updates something. Only called after the user agreed to it.
+    pub async fn change(&self, change: Change, on_step: impl FnMut(Install)) -> Result<(), Problem> {
+        let mut builder = self.builder.lock().await;
+        builder.ready = None;
+        let service = self.service(&mut builder).await?;
+        match change {
+            Change::Update => service.update(on_step).await,
+            Change::AddLibrary { id, version } => service.install_library(&id, &version, on_step).await,
+            Change::RemoveLibrary { id } => service.remove_library(&id).await,
+            Change::AddFrom { source } => service.install_from(&source).await,
+            Change::AddBoards { id, version } => service.install_platform(&id, &version, on_step).await,
+            Change::RemoveBoards { id } => service.remove_platform(&id).await,
+        }?;
+        Ok(())
+    }
+
+    /// Adds a board list and remembers it.
+    pub async fn add_list(&self, url: &str) -> Result<(), Problem> {
+        if !url.starts_with("https://") || !url.ends_with(".json") {
+            return Err(
+                "A board list is a web address that starts with https:// and ends with .json."
+                    .to_string()
+                    .into(),
+            );
+        }
+        let mut builder = self.builder.lock().await;
+        let service = self.service(&mut builder).await?;
+        service.add_indexes(&[url]).await?;
+        service.update(|_| {}).await?;
+        self.store.change(|s| {
+            if !s.board_lists.iter().any(|u| u == url) {
+                s.board_lists.push(url.into());
+            }
+        })?;
+        Ok(())
+    }
+
+    async fn pinned(
+        &self,
+        builder: &mut Builder,
+        sketch: &Path,
+        profile: &str,
+        on_step: impl FnMut(Install),
+    ) -> Result<Compiler, Problem> {
+        let text = fs::read_to_string(sketch.join("sketch.yaml")).map_err(|e| format!("sketch.yaml: {e}"))?;
+        if let Some((folder, old, compiler)) = &builder.pinned
+            && folder == sketch
+            && *old == text
+        {
+            return Ok(compiler.clone());
+        }
+        let compiler = self.service(builder).await?.pinned(sketch, profile, on_step).await?;
+        builder.pinned = Some((sketch.into(), text, compiler.clone()));
+        Ok(compiler)
+    }
+
+    /// Fetches the pinned versions that are not in the cache yet.
+    pub async fn restore(&self, sketch: &Path, profile: &str, on_step: impl FnMut(Install)) -> Result<(), Problem> {
+        let mut builder = self.builder.lock().await;
+        self.pinned(&mut builder, sketch, profile, on_step).await.map(drop)
+    }
+
+    /// Builds once and pins the versions that were used. They are loaded right away, so that a version which
+    /// cannot be fetched again shows up now and not a year later.
+    pub async fn pin(&self, work: &Work, on_step: impl FnMut(Install)) -> Result<Lock, Problem> {
+        let mut builder = self.builder.lock().await;
+        let versions = self.build(&mut builder, work, |_| {}).await?.lock;
+        versions.save(&work.sketch)?;
+        if let Err(e) = self
+            .pinned(&mut builder, &work.sketch, &versions.profile, on_step)
+            .await
+        {
+            let _ = Lock::remove(&work.sketch);
+            return Err(e);
+        }
+        Ok(versions)
+    }
+
+    /// Copies the compiled files into the sketch folder, where Arduino IDE puts them too.
+    pub async fn export(&self, work: &Work) -> Result<PathBuf, Problem> {
+        let mut builder = self.builder.lock().await;
+        let from = self.build(&mut builder, work, |_| {}).await?.folder;
+        let board = work.fqbn.split(':').take(3).collect::<Vec<_>>().join(".");
+        let to = work.sketch.join("build").join(board);
+        let copy = || -> std::io::Result<()> {
+            fs::create_dir_all(&to)?;
+            for entry in fs::read_dir(&from)? {
+                let path = entry?.path();
+                let wanted = path
+                    .extension()
+                    .is_some_and(|e| ["hex", "bin", "elf", "eep", "uf2"].iter().any(|w| e == *w));
+                if let Some(name) = path.file_name().filter(|_| wanted) {
+                    fs::copy(&path, to.join(name))?;
+                }
+            }
+            Ok(())
+        };
+        copy().map_err(|e| format!("The compiled files were not copied: {e}"))?;
+        Ok(to)
+    }
+
+    // ---- external programmers
+
+    /// Uploads with an external programmer. That replaces the bootloader's part of the flash on some boards.
+    pub async fn program(&self, work: &Work, programmer: &str) -> Result<(), Problem> {
+        let mut builder = self.builder.lock().await;
+        let build = self.build(&mut builder, work, |_| {}).await?.folder;
+        self.with_programmer(&work.fqbn, build, programmer, |cli, session| {
+            cli.upload(session, &mut |_| {}).map(drop)
+        })
+        .await
+    }
+
+    /// Changes fuses. The window asks twice before it calls this.
+    pub async fn burn_bootloader(&self, fqbn: &str, programmer: &str) -> Result<(), Problem> {
+        self.with_programmer(fqbn, PathBuf::new(), programmer, CliUploader::burn_bootloader)
+            .await
+    }
+
+    async fn with_programmer(
+        &self,
+        fqbn: &str,
+        build: PathBuf,
+        programmer: &str,
+        act: impl FnOnce(&CliUploader, &Session) -> Result<(), UploadError> + Send + 'static,
+    ) -> Result<(), Problem> {
+        let session = self.session()?;
+        if session.port() == SIMULATOR {
+            return Err("The simulated board has no programmer.".to_string().into());
+        }
+        let cli = CliUploader {
+            cli: bench_build::find_cli().ok_or(BuildError::NoCompiler)?,
+            fqbn: fqbn.into(),
+            build,
+            programmer: Some(programmer.into()),
+        };
+        tokio::task::spawn_blocking(move || act(&cli, &session))
+            .await
+            .map_err(|e| e.to_string())??;
+        Ok(())
+    }
+
+    // ---- the language server
+
+    /// Starts it for one board, replacing the one before. `false` when it is not installed.
+    pub async fn start_language(
+        &self,
+        fqbn: &str,
+        send: impl FnMut(String) -> bool + Send + 'static,
+    ) -> Result<bool, Problem> {
+        *self.language.lock().await = None;
+        let find = bench_build::find_tool;
+        let (Some(server), Some(clangd)) = (find("arduino-language-server"), find("clangd")) else {
+            return Ok(false);
+        };
+        let style = self.data.join("clang-format.yaml");
+        fs::create_dir_all(&self.data)
+            .and_then(|()| fs::write(&style, STYLE))
+            .map_err(|e| e.to_string())?;
+        let mut builder = self.builder.lock().await;
+        let service = self.service(&mut builder).await?;
+        let started = LanguageServer::start(&server, &clangd, &style, service, fqbn, send).await?;
+        *self.language.lock().await = Some(started);
+        Ok(true)
+    }
+
+    pub async fn tell_language(&self, message: &str) -> Result<(), Problem> {
+        match &mut *self.language.lock().await {
+            Some(server) => server.send(message).await.map_err(|e| e.to_string().into()),
+            None => Err("The language server is not running.".to_string().into()),
+        }
     }
 
     // ---- uploading
@@ -441,14 +693,6 @@ impl Bench {
     }
 }
 
-async fn service(builder: &mut Builder) -> Result<&mut BuildService, Problem> {
-    if builder.service.is_none() {
-        let cli = bench_build::find_cli().ok_or(BuildError::NoCompiler)?;
-        builder.service = Some(BuildService::start(&cli, None).await?);
-    }
-    builder.service.as_mut().ok_or_else(|| BuildError::NoCompiler.into())
-}
-
 fn is_uno(fqbn: &str) -> bool {
     fqbn == "arduino:avr:uno" || fqbn.starts_with("arduino:avr:uno:")
 }
@@ -490,6 +734,7 @@ fn uploader(fqbn: &str, image: &Image, previous: Vec<FlashFile>, fastest: u32) -
                 cli,
                 fqbn: fqbn.into(),
                 build: folder.clone(),
+                programmer: None,
             })
         }
     })
@@ -575,7 +820,9 @@ mod tests {
         let (first, old) = mpsc::channel();
         assert_eq!(
             bench
-                .connect(SIMULATOR, "Serial.begin(115200);", None, move |b| first.send(b).is_ok())
+                .connect(SIMULATOR, "Serial.begin(115200);", None, None, move |b| first
+                    .send(b)
+                    .is_ok())
                 .unwrap(),
             115_200
         );
@@ -583,7 +830,7 @@ mod tests {
         let (second, new) = mpsc::channel();
         assert_eq!(
             bench
-                .connect(SIMULATOR, "", None, move |b| second.send(b).is_ok())
+                .connect(SIMULATOR, "", None, None, move |b| second.send(b).is_ok())
                 .unwrap(),
             9600
         );
@@ -600,7 +847,7 @@ mod tests {
         let bench = bench("steps");
         let (sender, batches) = mpsc::channel();
         bench
-            .connect(SIMULATOR, "", None, move |b| sender.send(b).is_ok())
+            .connect(SIMULATOR, "", None, None, move |b| sender.send(b).is_ok())
             .unwrap();
         let steps = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&steps);

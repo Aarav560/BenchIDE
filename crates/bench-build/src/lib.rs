@@ -2,6 +2,9 @@
 //!
 //! One daemon serves the whole app, so indexes are loaded once instead of on every compile.
 
+mod language;
+mod lock;
+mod packages;
 mod props;
 
 use std::collections::HashMap;
@@ -14,6 +17,9 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tonic::transport::Channel;
 
+pub use language::LanguageServer;
+pub use lock::{Lock, Pinned};
+pub use packages::{BoardDetails, BoardOption, Catalog, Dependency, Example, Package};
 pub use props::Properties;
 
 #[allow(clippy::all, clippy::pedantic, dead_code)]
@@ -37,7 +43,9 @@ mod rpc {
     }
 }
 use rpc::cc::arduino::cli::commands::v1::arduino_core_service_client::ArduinoCoreServiceClient;
-use rpc::cc::arduino::cli::commands::v1::{self as pb, compile_response, init_response, platform_install_response};
+use rpc::cc::arduino::cli::commands::v1::{self as pb, compile_response, init_response};
+
+type Client = ArduinoCoreServiceClient<Channel>;
 
 /// The daemon's own limit for one message.
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
@@ -85,6 +93,8 @@ pub struct Built {
     pub properties: Properties,
     pub sections: Vec<Section>,
     pub warnings: Vec<Diagnostic>,
+    /// The versions this build used.
+    pub lock: Lock,
 }
 
 /// What to compile. `unsaved` replaces files on disk, by path relative to the sketch, so a
@@ -94,11 +104,14 @@ pub struct Job {
     pub sketch: PathBuf,
     pub fqbn: String,
     pub unsaved: HashMap<String, String>,
+    /// `none`, `default`, `more` or `all`. Empty means default.
+    pub warnings: String,
 }
 
 pub struct BuildService {
-    client: ArduinoCoreServiceClient<Channel>,
+    client: Client,
     instance: pb::Instance,
+    port: u16,
     /// Problems found while loading platforms and libraries. Not fatal: other boards still work.
     pub problems: Vec<String>,
     _daemon: Child,
@@ -164,6 +177,7 @@ impl BuildService {
         let mut service = BuildService {
             client,
             instance,
+            port,
             problems: Vec::new(),
             _daemon: daemon,
         };
@@ -187,6 +201,11 @@ impl BuildService {
         Ok(())
     }
 
+    /// Where other programs reach the daemon.
+    pub fn address(&self) -> String {
+        format!("127.0.0.1:{}", self.port)
+    }
+
     /// A second handle to the same daemon, so that a compile does not block other calls.
     pub fn compiler(&self) -> Compiler {
         Compiler {
@@ -198,79 +217,35 @@ impl BuildService {
     /// Adds board lists for this run only. The user's own configuration file is never changed.
     pub async fn add_indexes(&mut self, urls: &[&str]) -> Result<(), BuildError> {
         const KEY: &str = "board_manager.additional_urls";
-        let json = || "json".to_string();
         let request = pb::SettingsGetValueRequest {
             key: KEY.into(),
-            value_format: json(),
+            value_format: "json".into(),
         };
-        let current = self
-            .client
-            .settings_get_value(request)
-            .await
-            .map_err(other)?
-            .into_inner()
-            .encoded_value;
-        let mut all: Vec<String> = serde_json::from_str(&current).unwrap_or_default();
-        all.extend(urls.iter().map(|u| u.to_string()));
-        all.dedup();
-        let encoded_value = serde_json::to_string(&all).map_err(|e| BuildError::Other(e.to_string()))?;
+        let current = self.client.settings_get_value(request).await.map_err(other)?;
+        let mut all: Vec<String> = serde_json::from_str(&current.into_inner().encoded_value).unwrap_or_default();
+        for url in urls {
+            if !all.iter().any(|u| u == url) {
+                all.push(url.to_string());
+            }
+        }
+        let all = serde_json::to_string(&all).map_err(|e| BuildError::Other(e.to_string()))?;
+        self.set(KEY, &all).await
+    }
+
+    /// Changes a setting of this run, given as JSON.
+    async fn set(&mut self, key: &str, json: &str) -> Result<(), BuildError> {
         let request = pb::SettingsSetValueRequest {
-            key: KEY.into(),
-            encoded_value,
-            value_format: json(),
+            key: key.into(),
+            encoded_value: json.into(),
+            value_format: "json".into(),
         };
         self.client.settings_set_value(request).await.map_err(other).map(drop)
     }
 
     /// Downloads the board list and installs the platform that `fqbn` belongs to.
     pub async fn install(&mut self, fqbn: &str, mut on_step: impl FnMut(Install)) -> Result<(), BuildError> {
-        let (package, architecture) = platform(fqbn)?;
-        let request = pb::UpdateIndexRequest {
-            instance: Some(self.instance),
-            ..Default::default()
-        };
-        let mut stream = self.client.update_index(request).await.map_err(other)?.into_inner();
-        on_step(Install {
-            label: "Updating the board list".into(),
-            done: 0,
-            total: 0,
-        });
-        while stream.message().await.map_err(other)?.is_some() {}
-        self.reload().await?;
-        let request = pb::PlatformInstallRequest {
-            instance: Some(self.instance),
-            platform_package: package.into(),
-            architecture: architecture.into(),
-            ..Default::default()
-        };
-        let mut stream = self.client.platform_install(request).await.map_err(other)?.into_inner();
-        let mut label = String::new();
-        while let Some(response) = stream.message().await.map_err(other)? {
-            use pb::download_progress::Message as Download;
-            match response.message {
-                Some(platform_install_response::Message::Progress(p)) => match p.message {
-                    Some(Download::Start(start)) => label = format!("Downloading {}", start.label),
-                    Some(Download::Update(update)) => {
-                        let total = update.total_size.max(0) as u64;
-                        on_step(Install {
-                            label: label.clone(),
-                            done: update.downloaded.max(0) as u64,
-                            total,
-                        });
-                    }
-                    _ => {}
-                },
-                Some(platform_install_response::Message::TaskProgress(task)) if !task.name.is_empty() => {
-                    on_step(Install {
-                        label: task.name,
-                        done: 0,
-                        total: 0,
-                    });
-                }
-                _ => {}
-            }
-        }
-        self.reload().await
+        self.update(&mut on_step).await?;
+        self.install_platform(fqbn, "", on_step).await
     }
 }
 
@@ -284,7 +259,7 @@ pub struct Install {
 
 #[derive(Clone)]
 pub struct Compiler {
-    client: ArduinoCoreServiceClient<Channel>,
+    client: Client,
     instance: pb::Instance,
 }
 
@@ -296,7 +271,11 @@ impl Compiler {
             instance: Some(self.instance),
             fqbn: job.fqbn.clone(),
             sketch_path: job.sketch.to_string_lossy().into_owned(),
-            warnings: "default".into(),
+            warnings: if job.warnings.is_empty() {
+                "default".into()
+            } else {
+                job.warnings.clone()
+            },
             source_override: job.unsaved.clone(),
             ..Default::default()
         };
@@ -334,6 +313,7 @@ impl Compiler {
                 })
                 .collect(),
             warnings: diagnostics(&result),
+            lock: Lock::of(&result, &job.fqbn),
         })
     }
 }
@@ -403,13 +383,19 @@ fn other(status: tonic::Status) -> BuildError {
 
 /// Finds `arduino-cli`: next to our own program first, then on the PATH, then the copy inside an Arduino IDE.
 pub fn find_cli() -> Option<PathBuf> {
+    find_tool("arduino-cli")
+}
+
+/// Finds a program that belongs to Arduino, in the same places as [`find_cli`]. Arduino IDE 2 also brings
+/// `arduino-language-server` and `clangd`.
+pub fn find_tool(name: &str) -> Option<PathBuf> {
     let var = |name| std::env::var_os(name).map(PathBuf::from);
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| Some(exe.parent()?.to_path_buf()));
     let path = std::env::var_os("PATH").unwrap_or_default();
     let ide = ide_folders(var("LOCALAPPDATA"), var("ProgramFiles"));
-    first_cli(beside.into_iter().chain(std::env::split_paths(&path)).chain(ide))
+    first(name, beside.into_iter().chain(std::env::split_paths(&path)).chain(ide))
 }
 
 /// Where Arduino IDE 2 keeps its copy on Windows, installed for one person or for everyone.
@@ -420,8 +406,8 @@ fn ide_folders(local: Option<PathBuf>, program_files: Option<PathBuf>) -> impl I
         .map(|dir| dir.join("Arduino IDE/resources/app/lib/backend/resources"))
 }
 
-fn first_cli(folders: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
-    let name = format!("arduino-cli{}", std::env::consts::EXE_SUFFIX);
+fn first(name: &str, folders: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     folders.map(|dir| dir.join(&name)).find(|file| file.is_file())
 }
 
@@ -436,8 +422,8 @@ mod tests {
         let cli = folder.join(format!("arduino-cli{}", std::env::consts::EXE_SUFFIX));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(&cli, "").unwrap();
-        let found = first_cli(ide_folders(Some(root.clone()), None));
-        let nothing = first_cli(ide_folders(None, Some(root.clone())));
+        let found = first("arduino-cli", ide_folders(Some(root.clone()), None));
+        let nothing = first("arduino-cli", ide_folders(None, Some(root.clone())));
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!((found, nothing), (Some(cli), None));
     }
