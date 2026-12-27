@@ -224,3 +224,21 @@ fn broken_recordings_say_where() {
         assert!(error.contains(part), "{error}");
     }
 }
+
+#[test]
+fn a_port_can_be_opened_again_right_after_it_was_closed() {
+    let opener = SimOpener::default();
+    opener.add(
+        "COM3",
+        SimBoard::new(Recording {
+            baud: 9600,
+            chunks: Vec::new(),
+        }),
+    );
+    let ports = PortManager::new(opener);
+    for round in 0..20 {
+        let baud = if round % 2 == 0 { 9600 } else { 115_200 };
+        let session = ports.open("COM3", baud).unwrap();
+        assert_eq!(session.baud(), baud);
+    }
+}

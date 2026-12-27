@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::queue::{Event, Queue, Subscription};
@@ -15,7 +15,12 @@ const REOPEN_FOR: Duration = Duration::from_secs(5);
 /// Hands out sessions and makes sure each port is opened only once.
 pub struct PortManager {
     opener: Arc<dyn Opener>,
-    sessions: Mutex<HashMap<String, Weak<Shared>>>,
+    sessions: Mutex<HashMap<String, Opened>>,
+}
+
+struct Opened {
+    shared: Weak<Shared>,
+    worker: JoinHandle<()>,
 }
 
 impl PortManager {
@@ -30,11 +35,14 @@ impl PortManager {
     /// baud rate; use [`Session::set_baud`] to change it for everyone.
     pub fn open(&self, port: &str, baud: u32) -> Result<Session, PortError> {
         let mut sessions = lock(&self.sessions);
-        sessions.retain(|_, s| s.strong_count() > 0);
-        if let Some(shared) = sessions.get(port).and_then(Weak::upgrade)
+        if let Some(shared) = sessions.get(port).and_then(|o| o.shared.upgrade())
             && !lock(&shared.state).closed
         {
             return Ok(Session { shared });
+        }
+        if let Some(old) = sessions.remove(port) {
+            // The last session was dropped or lost its port, but its thread may still be letting go.
+            let _ = old.worker.join();
         }
         let link = self.opener.open(port, baud)?;
         let (commands, inbox) = mpsc::channel();
@@ -46,7 +54,6 @@ impl PortManager {
                 ..State::default()
             }),
         });
-        sessions.insert(port.to_string(), Arc::downgrade(&shared));
         // The thread holds a weak reference: when the last session is dropped, it stops and
         // the operating system gets the port back.
         let worker = Worker {
@@ -55,13 +62,18 @@ impl PortManager {
             port: port.into(),
             baud,
         };
-        thread::Builder::new()
+        let thread = thread::Builder::new()
             .name(format!("port {port}"))
             .spawn(move || worker.run(link, inbox))
             .map_err(|source| PortError::Io {
                 port: port.into(),
                 source,
             })?;
+        let opened = Opened {
+            shared: Arc::downgrade(&shared),
+            worker: thread,
+        };
+        sessions.insert(port.to_string(), opened);
         Ok(Session { shared })
     }
 }
@@ -311,7 +323,7 @@ impl Worker {
         loop {
             match self.opener.open(&self.port, self.baud) {
                 Ok(link) => return Ok(link),
-                Err(error) if Instant::now() >= deadline => return Err(error),
+                Err(error) if Instant::now() >= deadline || self.shared.strong_count() == 0 => return Err(error),
                 Err(_) => thread::sleep(Duration::from_millis(100)),
             }
         }
