@@ -3,6 +3,7 @@
 mod bench;
 mod boards;
 mod feed;
+mod mcp;
 mod panels;
 mod settings;
 mod sketch;
@@ -12,10 +13,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bench::{Bench, Change, Compiled, Problem, Step, Uploaded, Work};
 use bench_build::{BoardDetails, Dependency, Example, Install, Lock, Package};
+use bench_elf::{Crash, Memory};
 use bench_stream::Format;
 use bench_upload::Build;
 use boards::Board;
 use feed::Batch;
+use mcp::{Assistant, Call};
 use panels::Panel;
 use serde::Serialize;
 use sketch::Sketch;
@@ -359,6 +362,53 @@ async fn pop_out(app: tauri::AppHandle, query: String, title: String) -> Result<
     Ok(())
 }
 
+/// Lets an assistant on this computer in, until the app closes. Its calls go to the window.
+#[tauri::command(async)]
+fn open_assistant(bench: App, assistant: State<Assistant>, on_call: Channel<Call>) -> Result<()> {
+    Ok(assistant.open(bench.data(), move |call| on_call.send(call).is_ok())?)
+}
+
+#[tauri::command(async)]
+fn close_assistant(assistant: State<Assistant>) {
+    assistant.close();
+}
+
+#[tauri::command]
+fn answer_assistant(assistant: State<Assistant>, id: u64, ok: bool, text: String) {
+    assistant.answer(id, ok, text);
+}
+
+/// Creates a panel that an assistant wrote. It gets no permissions, and the user has to open it.
+#[tauri::command(async)]
+fn write_panel(bench: App, id: String, name: String, code: String) -> Result<PathBuf> {
+    let parent = bench.data().join("my-panels");
+    Ok(panels::create(&bench.store, &parent, &id, &name, Some(&code))?)
+}
+
+/// Where this program is, for the settings of an assistant.
+#[tauri::command]
+fn program_path() -> String {
+    std::env::current_exe().unwrap_or_default().display().to_string()
+}
+
+#[tauri::command(async)]
+fn decode_crash(bench: App, sketch: PathBuf, fqbn: String, port: String, text: String) -> Result<Option<Crash>> {
+    bench.decode_crash(&sketch, &fqbn, &port, &text)
+}
+
+/// What fills the memory of the last build.
+#[tauri::command]
+async fn memory(bench: App<'_>, work: Work) -> Result<Memory> {
+    bench.memory(&work).await
+}
+
+/// Passes an assistant's calls on to the running app. This is what `--mcp` starts.
+pub fn relay() -> std::result::Result<(), String> {
+    let context: tauri::Context = tauri::generate_context!();
+    let data = dirs::data_dir().ok_or("There is no folder for the app's data.")?;
+    mcp::relay(data.join(&context.config().identifier))
+}
+
 /// Starts the app and returns when its window is closed.
 pub fn run() {
     tauri::Builder::default()
@@ -374,6 +424,7 @@ pub fn run() {
         })
         .setup(|app| {
             app.manage(Bench::new(app.path().app_data_dir()?));
+            app.manage(Assistant::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -426,6 +477,13 @@ pub fn run() {
             library_panels,
             tile,
             pop_out,
+            open_assistant,
+            close_assistant,
+            answer_assistant,
+            write_panel,
+            program_path,
+            decode_crash,
+            memory,
             start_language,
             tell_language
         ])

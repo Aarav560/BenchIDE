@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bench_build::{
     BuildError, BuildService, Built, Catalog, Compiler, Diagnostic, Install, Job, LanguageServer, Lock, Section,
 };
+use bench_elf::{Crash, Memory};
 use bench_ports::{Event, PortError, PortManager, Recorder, Recording, Session};
 use bench_stream::{Format, serial_baud};
 use bench_upload::esp::BAUD_RATES;
@@ -635,8 +636,9 @@ impl Bench {
     ) -> Result<Uploaded, Problem> {
         // Held until the end: `arduino-cli` may read the build folder while uploading.
         let mut builder = self.builder.lock().await;
-        let image = self.build(&mut builder, work, on_step.clone()).await?.image;
-        self.flash(work, image, on_step).await
+        let ready = self.build(&mut builder, work, on_step.clone()).await?;
+        self.flash(work, ready.image, Some(elf(&ready.folder, &work.sketch)), on_step)
+            .await
     }
 
     /// "Uploads" to the simulator, which plays its recording whatever the sketch says.
@@ -672,23 +674,63 @@ impl Bench {
         if board != format!("{}@{}", work.fqbn, work.port) {
             return Err("That build was made for another board or port.".to_string().into());
         }
-        self.flash(work, Image::Files(files), on_step).await
+        self.flash(work, Image::Files(files), None, on_step).await
+    }
+
+    /// The program that runs on a board, with the information that leads back to the source.
+    fn running(&self, sketch: &Path, fqbn: &str, port: &str) -> PathBuf {
+        let name: String = format!("{}@{port}", boards::plain(fqbn))
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        self.builds_of(sketch).join(format!("running-{name}.elf"))
+    }
+
+    /// Explains the last crash in `text`, if there is a complete one.
+    pub fn decode_crash(&self, sketch: &Path, fqbn: &str, port: &str, text: &str) -> Result<Option<Crash>, Problem> {
+        let Some(report) = bench_elf::find_crash(text) else {
+            return Ok(None);
+        };
+        let elf = self.running(sketch, fqbn, port);
+        if !elf.is_file() {
+            return Err(Problem {
+                message: format!("The board crashed: {}.", report.reason),
+                fix: Some("Upload this sketch from here once; then the lines can be named.".into()),
+                ..Problem::default()
+            });
+        }
+        bench_elf::decode(&elf, &report)
+            .map(Some)
+            .map_err(|e| e.to_string().into())
+    }
+
+    pub async fn memory(&self, work: &Work) -> Result<Memory, Problem> {
+        let mut builder = self.builder.lock().await;
+        let folder = self.build(&mut builder, work, |_| {}).await?.folder;
+        let (elf, sketch) = (elf(&folder, &work.sketch), work.sketch.clone());
+        let read = move || bench_elf::memory(&elf, &sketch).map_err(|e| e.to_string());
+        Ok(tokio::task::spawn_blocking(read).await.map_err(|e| e.to_string())??)
     }
 
     fn history(&self, sketch: &std::path::Path) -> History {
+        History::new(self.builds_of(sketch))
+    }
+
+    fn builds_of(&self, sketch: &Path) -> PathBuf {
         // One folder per project, named so that two sketches called "blink" stay apart.
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in sketch.to_string_lossy().bytes() {
             hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
         }
         let name = sketch.file_name().unwrap_or_default().to_string_lossy();
-        History::new(self.data.join("builds").join(format!("{name}-{hash:016x}")))
+        self.data.join("builds").join(format!("{name}-{hash:016x}"))
     }
 
     async fn flash(
         &self,
         work: &Work,
         image: Image,
+        elf: Option<PathBuf>,
         on_step: impl Fn(Step) + Send + 'static,
     ) -> Result<Uploaded, Problem> {
         let session = self.session(&work.port)?;
@@ -730,6 +772,20 @@ impl Bench {
         })
         .await
         .map_err(|e| e.to_string())??;
+        // Kept so that a crash can be explained later, even after the code has changed.
+        let running = self.running(&work.sketch, &work.fqbn, &work.port);
+        match elf {
+            Some(elf) => {
+                let copy = running
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| fs::copy(elf, &running));
+                if copy.is_err() {
+                    let _ = fs::remove_file(&running);
+                }
+            }
+            None => drop(fs::remove_file(&running)),
+        }
         if let Some(speed) = report.baud {
             let _ = self.store.change(|s| _ = s.speeds.insert(port, speed));
         }
@@ -796,6 +852,10 @@ fn uploader(fqbn: &str, image: &Image, previous: Vec<FlashFile>, fastest: u32) -
             })
         }
     })
+}
+
+fn elf(folder: &Path, sketch: &Path) -> PathBuf {
+    folder.join(format!("{}.ino.elf", sketch.file_name().unwrap_or_default().display()))
 }
 
 /// Files are stored under their flash address, such as `0x10000.bin`.
