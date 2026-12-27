@@ -124,6 +124,20 @@ fn a_small_change_writes_one_sector() {
     assert_eq!((report.written, report.repaired), (Some(4096), 0));
 }
 
+/// The ROM of a classic ESP32 rejects the question which chip it is. Waiting for a better answer took 3 seconds, twice.
+#[test]
+#[ignore = "needs Espressif's QEMU"]
+fn connecting_does_not_wait_for_an_answer_that_was_given() {
+    let same = vec![FlashFile {
+        address: 0x8000,
+        data: bytes(3072, 1),
+    }];
+    let chip = Esp32::start("fast", &[(0x8000, &same[0].data)]);
+    let start = std::time::Instant::now();
+    assert_eq!(chip.upload(&same, &same).unwrap().written, Some(0));
+    assert!(start.elapsed().as_secs_f32() < 2.5, "{:?}", start.elapsed());
+}
+
 #[test]
 #[ignore = "needs Espressif's QEMU"]
 fn a_board_flashed_by_another_program_is_put_right() {
