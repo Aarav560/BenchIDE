@@ -41,14 +41,16 @@ Uploading replaces the program on the board. It never changes fuses or the bootl
 
 ### Timings
 
-`benchctl` measures our uploader against `arduino-cli`, ten runs each. It writes to the Uno about 200 times and to the ESP32 about 130 times. Flash is rated for 10,000 writes or more. Use your own port:
+Both boards need their support installed first, which **Run** in the app does.
+
+`benchctl` measures our uploader against `arduino-cli`, ten runs each. It writes to the Uno about 200 times and to the ESP32 about 130 times. Flash is rated for 10,000 writes or more. It is installed with the app. Close the app, then run these in PowerShell, with your own ports:
 
 ```bash
-benchctl upload arduino:avr:uno COM3
+& "$env:LOCALAPPDATA\BenchIDE\benchctl.exe" upload arduino:avr:uno COM3
 ```
 
 ```bash
-benchctl upload esp32:esp32:esp32 COM5
+& "$env:LOCALAPPDATA\BenchIDE\benchctl.exe" upload esp32:esp32:esp32 COM5
 ```
 
 Send the tables it prints. They go into [BENCHMARKS.md](BENCHMARKS.md) as they are, also where we lose.

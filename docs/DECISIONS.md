@@ -30,3 +30,4 @@ Newest last. Each says what was chosen, why, and what would change our mind.
 26. **Burning a bootloader takes a separate question** that says it erases the chip and sets its fuses. Nothing else in the app does either.
 27. **The installer brings `arduino-cli`, the language server and `clangd`.** They are Arduino's own files, checked by their SHA-256 (`tools/installer.mjs`), so nothing else has to be installed. It costs 26 MB of the 46 MB download. Their sources are linked in `THIRD-PARTY.md`.
 28. **The installer is not signed.** Windows will warn about an unknown publisher. Signing needs a certificate in the owner's name.
+29. **Decision 10 stands: running builds are not cancelled.** Measured, a small change takes 0.2 to 0.4 seconds on an Uno and 5 to 9 on an ESP32. Only the first ESP32 build of a large sketch, about 30 seconds, is worth stopping, and stopping it would throw away the libraries that make the next one fast.

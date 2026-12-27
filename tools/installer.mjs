@@ -35,10 +35,14 @@ for (const [name, path, inside, hash] of TOOLS) {
   copyFileSync(`${dir}/${inside}`, `${folder}/${name}-${target}.exe`);
 }
 
+// Our own benchmark command, so that boards can be timed without building anything.
+execFileSync('cargo', ['build', '--release', '--package', 'benchctl', '--target', target], { cwd: root, stdio: 'inherit' });
+copyFileSync(`${root}target/${target}/release/benchctl.exe`, `${folder}/benchctl-${target}.exe`);
+
 const config = `${folder}/installer.json`;
 writeFileSync(config, JSON.stringify({
   bundle: {
-    externalBin: TOOLS.map(([name]) => `${folder}/${name}`),
+    externalBin: [...TOOLS.map(([name]) => name), 'benchctl'].map((name) => `${folder}/${name}`),
     resources: { [`${root}LICENSE`]: 'LICENSE.txt', [`${root}docs/THIRD-PARTY.md`]: 'THIRD-PARTY.md' },
   },
 }));
