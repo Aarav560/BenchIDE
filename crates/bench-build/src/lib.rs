@@ -366,7 +366,8 @@ fn diagnostics(result: &pb::BuilderResult) -> Vec<Diagnostic> {
         .iter()
         .map(|d| Diagnostic {
             error: d.severity.eq_ignore_ascii_case("error") || d.severity.eq_ignore_ascii_case("fatal"),
-            message: d.message.clone(),
+            // The lines after the first repeat the code and point at it, which the editor already does.
+            message: d.message.lines().next().unwrap_or_default().trim().to_string(),
             file: d.file.clone(),
             line: d.line.max(1) as u32,
             column: d.column.max(1) as u32,
@@ -402,21 +403,44 @@ fn other(status: tonic::Status) -> BuildError {
 
 /// Finds `arduino-cli`: next to our own program first, then on the PATH, then the copy inside an Arduino IDE.
 pub fn find_cli() -> Option<PathBuf> {
-    let name = format!("arduino-cli{}", std::env::consts::EXE_SUFFIX);
+    let var = |name| std::env::var_os(name).map(PathBuf::from);
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| Some(exe.parent()?.to_path_buf()));
     let path = std::env::var_os("PATH").unwrap_or_default();
-    beside
+    let ide = ide_folders(var("LOCALAPPDATA"), var("ProgramFiles"));
+    first_cli(beside.into_iter().chain(std::env::split_paths(&path)).chain(ide))
+}
+
+/// Where Arduino IDE 2 keeps its copy on Windows, installed for one person or for everyone.
+fn ide_folders(local: Option<PathBuf>, program_files: Option<PathBuf>) -> impl Iterator<Item = PathBuf> {
+    [local.map(|dir| dir.join("Programs")), program_files]
         .into_iter()
-        .chain(std::env::split_paths(&path))
-        .map(|dir| dir.join(&name))
-        .find(|file| file.is_file())
+        .flatten()
+        .map(|dir| dir.join("Arduino IDE/resources/app/lib/backend/resources"))
+}
+
+fn first_cli(folders: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    let name = format!("arduino-cli{}", std::env::consts::EXE_SUFFIX);
+    folders.map(|dir| dir.join(&name)).find(|file| file.is_file())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_copy_inside_an_arduino_ide() {
+        let root = std::env::temp_dir().join(format!("bench-cli-{}", std::process::id()));
+        let folder = root.join("Programs/Arduino IDE/resources/app/lib/backend/resources");
+        let cli = folder.join(format!("arduino-cli{}", std::env::consts::EXE_SUFFIX));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&cli, "").unwrap();
+        let found = first_cli(ide_folders(Some(root.clone()), None));
+        let nothing = first_cli(ide_folders(None, Some(root.clone())));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((found, nothing), (Some(cli), None));
+    }
 
     #[test]
     fn reads_the_port_from_either_spelling() {

@@ -93,4 +93,5 @@ async fn compiles_and_places_errors() {
     };
     let error = diagnostics.iter().find(|d| d.error).unwrap();
     assert_eq!((error.line, error.file.ends_with("radar.ino")), (1, true), "{error:?}");
+    assert!(!error.message.contains(['\n', '^']), "{:?}", error.message);
 }
