@@ -277,6 +277,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "benchctl"
+version = "0.1.0"
+dependencies = [
+ "bench-build",
+ "bench-ports",
+ "bench-upload",
+ "tokio",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

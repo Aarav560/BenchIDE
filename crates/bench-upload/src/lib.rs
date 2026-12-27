@@ -6,6 +6,7 @@ mod cli;
 pub mod esp;
 mod hex;
 mod history;
+mod image;
 mod stk500;
 mod uno;
 
@@ -13,6 +14,7 @@ pub use cli::CliUploader;
 pub use esp::{Esp32Uploader, FlashFile, parse_flash_files};
 pub use hex::{HexError, parse_hex};
 pub use history::{Build, History};
+pub use image::Image;
 pub use stk500::Timing;
 pub use uno::{UNO_FLASH_END, UnoUploader};
 

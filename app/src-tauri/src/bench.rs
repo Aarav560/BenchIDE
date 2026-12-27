@@ -8,15 +8,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bench_build::{
-    BuildError, BuildService, Built, Catalog, Compiler, Diagnostic, Install, Job, LanguageServer, Lock, Section,
+    BuildError, BuildService, Catalog, Compiler, Diagnostic, Install, Job, LanguageServer, Lock, Section,
 };
 use bench_elf::{Crash, Memory};
 use bench_ports::{Event, PortError, PortManager, Recorder, Recording, Session};
 use bench_stream::{Format, serial_baud};
 use bench_upload::esp::BAUD_RATES;
-use bench_upload::{
-    Build, CliUploader, Esp32Uploader, FlashFile, History, Phase, Report, UnoUploader, UploadError, Uploader,
-};
+use bench_upload::{Build, CliUploader, FlashFile, History, Image, Phase, Report, UploadError, Uploader};
 use serde::{Deserialize, Serialize};
 
 use crate::boards::{self, Board, Ports};
@@ -164,15 +162,6 @@ pub struct Uploaded {
     pub baud: u32,
     /// Nothing was really uploaded: the simulator plays a recording.
     pub simulated: bool,
-}
-
-/// What an upload needs, read into memory so that a later build cannot change it.
-#[derive(Debug, Clone, PartialEq)]
-enum Image {
-    /// Files at their flash addresses, for our own uploaders.
-    Files(Vec<FlashFile>),
-    /// Everything else goes through `arduino-cli` from this folder.
-    Folder(PathBuf),
 }
 
 #[derive(Clone)]
@@ -401,7 +390,12 @@ impl Bench {
             *lock(&self.catalog) = None;
         }
         let built = result?;
-        let image = image(&built, &job)?;
+        let image = Image::read(
+            &job.fqbn,
+            &job.sketch,
+            &built.folder,
+            built.properties.upload_arguments().as_deref(),
+        )?;
         let compiled = Compiled {
             sections: built.sections,
             warnings: built.warnings,
@@ -751,7 +745,7 @@ impl Bench {
                 .flatten()
                 .and_then(|b| stored(&history, &b).ok())
                 .unwrap_or_default();
-            let uploader = uploader(&fqbn, &image, previous, fastest)?;
+            let uploader = image.uploader(&fqbn, previous, fastest, bench_build::find_cli)?;
             let report = uploader.upload(&session, &mut |p| {
                 on_step(Step {
                     phase: phase(p.phase),
@@ -808,53 +802,6 @@ impl Bench {
             simulated: false,
         })
     }
-}
-
-fn is_uno(fqbn: &str) -> bool {
-    fqbn == "arduino:avr:uno" || fqbn.starts_with("arduino:avr:uno:")
-}
-
-fn image(built: &Built, job: &Job) -> Result<Image, Problem> {
-    let missing = |path: &std::path::Path, e| Problem::from(format!("{}: {e}", path.display()));
-    if is_uno(&job.fqbn) {
-        let name = job.sketch.file_name().unwrap_or_default().to_string_lossy();
-        let path = built.folder.join(format!("{name}.ino.hex"));
-        let text = fs::read_to_string(&path).map_err(|e| missing(&path, e))?;
-        let data = bench_upload::parse_hex(&text).map_err(UploadError::from)?;
-        return Ok(Image::Files(vec![FlashFile { address: 0, data }]));
-    }
-    if job.fqbn.starts_with("esp32:")
-        && let Some(files) = built
-            .properties
-            .upload_arguments()
-            .and_then(|a| bench_upload::parse_flash_files(&a))
-    {
-        let read = |(address, path): (u32, PathBuf)| match fs::read(&path) {
-            Ok(data) => Ok(FlashFile { address, data }),
-            Err(e) => Err(missing(&path, e)),
-        };
-        return files.into_iter().map(read).collect::<Result<_, _>>().map(Image::Files);
-    }
-    Ok(Image::Folder(built.folder.clone()))
-}
-
-fn uploader(fqbn: &str, image: &Image, previous: Vec<FlashFile>, fastest: u32) -> Result<Box<dyn Uploader>, Problem> {
-    Ok(match image {
-        Image::Files(files) if is_uno(fqbn) => {
-            let data = files.first().map(|f| f.data.clone()).unwrap_or_default();
-            Box::new(UnoUploader::new(data, previous.into_iter().next().map(|f| f.data))?)
-        }
-        Image::Files(files) => Box::new(Esp32Uploader::new(files.clone(), previous, fastest)?),
-        Image::Folder(folder) => {
-            let cli = bench_build::find_cli().ok_or(BuildError::NoCompiler)?;
-            Box::new(CliUploader {
-                cli,
-                fqbn: fqbn.into(),
-                build: folder.clone(),
-                programmer: None,
-            })
-        }
-    })
 }
 
 fn elf(folder: &Path, sketch: &Path) -> PathBuf {
