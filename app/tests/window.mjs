@@ -203,7 +203,7 @@ try {
     await keys(ENTER + 'int broken = 1' + ENTER + 'int whole = 2;');
     const line = readFileSync(sketch, 'utf8').split('\n').length + 1;
     await keys(ENTER, CTRL);
-    await until(() => has('.errpill'), 'the error', 60000);
+    await until(() => has('.errpill').then((h) => h && $text('.errpill')), 'the error', 60000).catch(async (e) => { await shot('no-pill'); throw e; });
     assert.match(await $text('.errpill'), /A ; is missing at the end of this line/);
     assert.equal(Number(await $text('.line-numbers.errline')), line);
     await shot('red-line');

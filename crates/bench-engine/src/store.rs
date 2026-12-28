@@ -1448,4 +1448,72 @@ mod tests {
         assert!(!folder.exists() && store.remove_library("My Lib").is_err());
         fs::remove_dir_all(root).unwrap();
     }
+
+    /// `git` is part of every computer that we are built on.
+    #[test]
+    fn libraries_come_from_zips_and_git() {
+        let root = std::env::temp_dir().join(format!("bench-from-{}", std::process::id()));
+        let store = Store::new(Config {
+            folders: Folders {
+                data: root.join("data"),
+                user: root.join("user"),
+                pins: None,
+            },
+            downloads: root.join("data/staging"),
+            lists: Vec::new(),
+            proxy: String::new(),
+        });
+        fs::create_dir_all(root.join("lib/src")).unwrap();
+        fs::write(root.join("lib/library.properties"), "name=Zip Lib\nversion=1.0.0\n").unwrap();
+        fs::write(root.join("lib/src/ZipLib.h"), "").unwrap();
+
+        // Everything in one folder, as GitHub makes them.
+        let archive = root.join("Lib-main.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        for name in ["library.properties", "src/ZipLib.h"] {
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file(format!("Lib-main/{name}"), options).unwrap();
+            std::io::Write::write_all(&mut zip, &fs::read(root.join("lib").join(name)).unwrap()).unwrap();
+        }
+        zip.finish().unwrap();
+        store.install_from(&archive.to_string_lossy()).unwrap();
+        let folder = root.join("user/libraries/Zip_Lib");
+        assert!(folder.join("src/ZipLib.h").is_file());
+
+        let git = |words: &[&str]| {
+            let mut git = Command::new("git");
+            git.args([
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@b",
+                "-c",
+                "commit.gpgsign=false",
+            ]);
+            assert!(
+                git.args(words)
+                    .current_dir(root.join("lib"))
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        };
+        fs::write(root.join("lib/library.properties"), "name=Zip Lib\nversion=2.0.0\n").unwrap();
+        git(&["init"]);
+        git(&["add", "."]);
+        git(&["commit", "-m", "x"]);
+        git(&["tag", "v2"]);
+        let address = format!("file://{}/lib", root.display());
+        store.install_from(&format!("{address}#v2")).unwrap();
+        assert_eq!(store.libraries("")[0].installed, "2.0.0");
+        assert!(!folder.join(".git").exists());
+
+        assert!(store.install_from(&format!("{address}#none")).is_err());
+        assert!(store.install_from("--upload-pack=x://y").is_err());
+        fs::write(root.join("empty.zip"), "no zip").unwrap();
+        assert!(store.install_from(&root.join("empty.zip").to_string_lossy()).is_err());
+        assert_eq!(store.libraries("")[0].installed, "2.0.0");
+        fs::remove_dir_all(root).unwrap();
+    }
 }

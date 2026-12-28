@@ -634,6 +634,8 @@ impl Build<'_> {
                 "-include",
                 "-iprefix",
                 "-imacros",
+                "-iwithprefix",
+                "-iwithprefixbefore",
             ];
             if pair.contains(&argument.as_str()) {
                 kept.push(argument);

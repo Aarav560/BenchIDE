@@ -18,7 +18,7 @@ npm install
 npx tauri dev
 ```
 
-`npm run installer` makes the installer. It downloads Arduino's tools once and checks them.
+`npm run installer` makes the installer. It downloads `clangd` once and checks it.
 
 ## Tried on Windows
 
@@ -26,16 +26,20 @@ An earlier build, by the owner: the window and the simulated board work. Everyth
 
 ## Replacing `arduino-cli`
 
-| Stage | State |
-|---|---|
-| 1. Building sketches | Done. `arduino-cli` steps in if a package needs something we do not know |
-| 2. Boards and libraries: lists, search, download, install, remove | Not started |
-| 3. Pinned projects | Not started |
-| 4. Uploads with programmers, bootloaders and other boards | Not started |
-| 5. Code suggestions without Arduino's language server | Not started |
-| 6. Leaving `arduino-cli` out of the installer | After all of these |
+Done with version 0.5.0. The app neither contains nor starts `arduino-cli` or Arduino's language server. The compilers and upload tools of each board still come with its package, and `clangd` still reads the code for suggestions.
 
-Stage 1 was compared program by program, byte for byte. For the ESP32, the hash of the debug file and the checksums over it are left out of the comparison: they hold folder names, and differ between two runs of `arduino-cli` too.
+| Part | Compared with `arduino-cli` 1.6.1 and `arduino-language-server` 0.7.7 |
+|---|---|
+| Building sketches | The table below |
+| Boards and libraries: lists, menus, search, dependencies | 405 answers the same. One differs: `arduino-cli` refuses a damaged ESP8266 entry that we can read |
+| Installing boards and libraries | 8 installations, file by file the same |
+| Pinned projects | The same program, also without the internet |
+| Upload commands, with and without a programmer, and bootloaders | 410 the same, and 13 refused by both, over 10 packages. The tools were stand-ins that wrote down their orders, so nothing was uploaded |
+| Suggestions | The same names after `text.`, `Wire.` and two half words on the Uno, Uno R4, Pico, ESP32 and ESP8266. The first list came in 0.1 to 1.4 seconds, against 0.7 to 3.2 |
+
+As Windows programs, under Wine: unpacking and installing the Uno's package, compiling, and suggestions. The download itself could not be tried there, because Wine lacks a part of Windows' certificate check.
+
+Builds were compared program by program, byte for byte. For the ESP32, the hash of the debug file and the checksums over it are left out of the comparison: they hold folder names, and differ between two runs of `arduino-cli` too.
 
 | Board | The same | Different | Fail in both |
 |---|---|---|---|
@@ -45,7 +49,7 @@ Stage 1 was compared program by program, byte for byte. For the ESP32, the hash 
 | ESP32 and ESP32-S3 | 21 | 0 | 8 |
 | ESP8266 (NodeMCU) | 11 | 0 | 2 |
 
-The sketches are the app's own and the examples of each package. Those that fail in both need another chip, a menu choice or a library that is not there. Arduino's Windows compiler, under Wine, made the same programs as on Linux for six Uno sketches. Boards with an ARM chip were not tried: their packages could not be downloaded here.
+The sketches are the app's own and the examples of each package. Those that fail in both need another chip, a menu choice or a library that is not there. Arduino's Windows compiler, under Wine, made the same programs as on Linux for six Uno sketches. Two sketches for each board with an ARM chip (Uno R4, Zero, Due, Pico, Nano 33 BLE and others) were the same too.
 
 ## Tested here
 
@@ -53,7 +57,7 @@ The sketches are the app's own and the examples of each package. Those that fail
 |---|---|
 | The window | The real app on Linux (`app/tests/window.mjs`), and Chromium with a scripted backend (`app/tests/flows.mjs`) |
 | 60 frames a second with radar, plot and Serial live while typing | Measured in Chromium, which WebView2 is built on: median and 95% 16.7 ms |
-| Completion, parameter hints, formatting | The real language server in the real window |
+| Completion, parameter hints, formatting | The real `clangd` in the real window |
 | Compiling, exporting | Real compilers, and our engine's own tests for the Uno (also as a Windows program under Wine) and the ESP32 |
 | Pinned projects build without the internet | Real compiler, with the network cut off |
 | Panels cannot reach the app, the network or the page; an endless loop is stopped | A hostile panel, in Chromium. In the real Linux window, without the loop |
@@ -67,18 +71,19 @@ The sketches are the app's own and the examples of each package. Those that fail
 | The assistant | The real app and its real `--mcp` program, up to a refused upload |
 | Crash explanations, memory view | Real ESP32 and Uno programs |
 | Serial formats, port manager | Unit tests and virtual ports |
+| Tools of a board's package | A stand-in tool: its orders, its errors, the port closed and opened again, and nothing erased unless a bootloader can follow |
 | Uno uploader | A fake Optiboot with lost bytes, noise, a wrong chip, worn flash and a board flashed by another program |
 | ESP32 uploader | The real ESP32 ROM in QEMU, without the fast helper, at 115200 baud |
 
 ## Not tested
 
 - **No real board has been used.** That covers uploading, resetting, unplugging, crashes from a real chip, live pin levels, programmers and bootloaders.
-- **The installer has only been unpacked, never run**, and the language tools have not run on Windows.
-- Installing libraries and boards from inside the app: the screens with a scripted backend, and only parts of the service behind them for real.
+- **Version 0.5.0 has not run on a real Windows.** The installer and its uninstaller ran in Wine only.
+- Installing libraries and boards by clicking in the app: the screens ran with a scripted backend, and the code behind them on its own.
 - Drawn pin layouts against real boards.
 - Map images: openstreetmap.org could not be reached from here.
 - Views in a window of their own: in Chromium, not in the real app.
-- The `arduino-cli` upload for boards other than Uno and ESP32.
+- Uploads to boards other than Uno and ESP32. Restarting a Leonardo or a Nano 33 into its bootloader was tested against made-up lists of ports only.
 
 ## Known problems
 

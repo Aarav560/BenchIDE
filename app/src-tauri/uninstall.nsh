@@ -7,6 +7,9 @@ Var WorkKept
   ${If} $NoShortcutMode <> 1
     CreateShortcut "$SMPROGRAMS\Uninstall ${PRODUCTNAME}.lnk" "$INSTDIR\uninstall.exe"
   ${EndIf}
+  ; Versions up to 0.4.0 brought these.
+  Delete "$INSTDIR\arduino-cli.exe"
+  Delete "$INSTDIR\arduino-language-server.exe"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

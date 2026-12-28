@@ -38,7 +38,7 @@ pub struct FlashFile {
 /// (the `upload.pattern_args` property), so no address is ever assumed.
 ///
 /// Returns `None` when the arguments ask for something this uploader does not do, such as
-/// erasing the chip or changing flash settings. Use `arduino-cli` then.
+/// erasing the chip or changing flash settings. The package's own tool does it then.
 pub fn parse_flash_files(arguments: &str) -> Option<Vec<(u32, PathBuf)>> {
     let words = split_words(arguments);
     let mut files = Vec::new();

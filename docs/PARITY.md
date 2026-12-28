@@ -14,13 +14,13 @@ Status: **works** (tried on Windows by the owner), **built** (in the app and tes
 | Preferences and themes | built | Black, graphite and light |
 | Upload to Uno | built | Our own uploader, verified |
 | Upload to ESP32 | built | Our own uploader, verified |
-| Upload to other boards | built, never run | Through `arduino-cli`. No such board was available |
+| Upload to other boards | built, never run | With the tool of the board's package. No such board was available |
 | Examples from boards and libraries | built | Opened as a copy in the sketchbook |
 | Library manager, zip libraries, Git libraries | built | Lists what else will be installed before anything is |
 | Board manager, extra board addresses | built | 14 makers' lists can be added with one click |
 | Export compiled binary | built | Checked with the real compiler |
 | Upload with a programmer, burn bootloader | built, never run | Needs a programmer. Burning asks first |
-| Installer | built | Not signed, so Windows warns. It has never been run |
+| Installer | built | Not signed, so Windows warns |
 | Step debugging | not yet | Milestone 8, planned separately in the brief |
 | Cloud sketch sync | not planned | Left out in the brief |
 
@@ -39,4 +39,4 @@ Status: **works** (tried on Windows by the owner), **built** (in the app and tes
 ## Differences
 
 - Preferences that only make sense for the old interface, such as its language and scale, have no equivalent. The app is in English only.
-- Settings of `arduino-cli`, such as proxies and folders, are used as they are, but have no page in the app.
+- The Arduino IDE's settings file, `arduino-cli.yaml`, with its proxy, folders and board lists, is used as it is, but has no page in the app.

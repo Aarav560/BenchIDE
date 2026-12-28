@@ -43,7 +43,6 @@ The radar has no ESP32 row, because it needs the Servo library, which does not s
 - **Uno: faster in every case**, by 0.3 to 0.5 seconds. After a changed line it takes 22 to 37% of the time.
 - **ESP32, nothing changed: 7 to 14 times faster**, because the program is not linked again.
 - **ESP32, one line changed or a library added: no clear gain.** In two of these four cases `arduino-cli` was slightly faster (3.96 against 4.06, and 20.23 against 20.52). Nearly all the time goes to the compiler and the linker, which are the same on both sides. Three runs are too few to tell such small differences apart.
-- The app still starts `arduino-cli` for boards and libraries. That takes 0.2 to 0.3 seconds, once for each start of the app, and is not in the tables.
 - The app also builds in the background after you stop typing, so Run often finds the work done. That is not in the tables either, and `arduino-cli` has nothing to compare it with.
 
 Until version 0.3.1 BenchIDE used `arduino-cli` for building too. Then the gain was 0.3 seconds on the Uno and nothing on the ESP32.

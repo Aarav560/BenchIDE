@@ -144,10 +144,14 @@ impl Side {
     /// Forgets every compiled file.
     fn forget(&self) -> Result<()> {
         let cache = self.folder.join("cache");
-        if cache.exists() {
-            fs::remove_dir_all(cache)?;
+        // On Windows a virus scanner may still be looking at the files of the last build.
+        for _ in 0..50 {
+            if !cache.exists() || fs::remove_dir_all(&cache).is_ok() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        Ok(())
+        Ok(fs::remove_dir_all(cache)?)
     }
 
     fn sketch(&self, folder: &str, name: &str, text: &str) -> Result<PathBuf> {
