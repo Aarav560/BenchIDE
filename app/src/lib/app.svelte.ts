@@ -49,6 +49,13 @@ export type Mode = 'run' | 'verify' | 'upload';
 export interface Question { title: string; text: string; detail?: string; choices: string[]; done: (choice: string | null) => void }
 
 const css = (name: string) => (v: number) => document.documentElement.style.setProperty(name, String(v));
+/** A board that is not plugged in takes the place of a port, as `away:arduino:avr:uno|Arduino Uno`. */
+const AWAY = 'away:';
+function awayBoard(port: string | null | undefined): Board | undefined {
+  if (!port?.startsWith(AWAY)) return undefined;
+  const [fqbn, name] = port.slice(AWAY.length).split('|');
+  return { port, fqbn: fqbn!, name: name || fqbn!, simulated: false, away: true };
+}
 export const plain = (fqbn: string) => fqbn.split(':').slice(0, 3).join(':');
 export const kindOf = (view: View) => view.split('@')[0]!;
 export const portOf = (view: View) => view.split('@')[1] ?? null;
@@ -85,7 +92,7 @@ class App {
   built = $state(0);
 
   space = $derived(this.spaces[this.at]);
-  board = $derived(this.boards.find((b) => b.port === this.space?.port));
+  board = $derived(this.boards.find((b) => b.port === this.space?.port) ?? awayBoard(this.space?.port));
   fqbn = $derived(this.fqbnOf(this.space, this.board));
   wire = $derived(this.wireOf(this.space?.port ?? ''));
   tint = $derived.by((): Rgb => {
@@ -196,6 +203,7 @@ class App {
     const b = this.board;
     if (!b) this.say('No board connected. Plug one in, or choose the simulator.', { label: 'Choose a board', run: () => (this.bar = 'boards') });
     else if (b.simulated) this.say(b.port === 'Simulator' ? 'Ready. The simulated board plays a radar demo.' : `Ready. ${b.port} plays in a loop.`);
+    else if (b.away) this.say(`Run checks your code for ${b.name}. Plug one in to upload.`);
     else this.say(`Ready. ${b.name} on ${b.port}.`);
   }
 
@@ -228,7 +236,9 @@ class App {
       const real = boards.find((b) => !b.simulated);
       if (real) this.useBoard(real);
       else s.port = boards.find((b) => b.simulated)?.port ?? null;
-    } else if (added[0] && before.length && s.port !== added[0].port && !this.wireOf(added[0].port).wanted) {
+    } else if (added[0]?.fqbn && awayBoard(s.port) && plain(added[0].fqbn) === plain(awayBoard(s.port)!.fqbn!)) {
+      this.useBoard(added[0]); // the board that was chosen before it was plugged in
+    } else if (added[0] && (before.length || awayBoard(s.port)) && s.port !== added[0].port && !this.wireOf(added[0].port).wanted) {
       const board = added[0];
       this.say(`${board.name} was plugged in on ${board.port}.`, { label: 'Use it', run: () => this.useBoard(board) });
     }
@@ -249,6 +259,18 @@ class App {
       this.say(`Which board is on ${board.port}? Its USB chip is used by several.`, { label: 'Choose', run: () => (this.bar = 'kinds') });
       this.bar = 'kinds';
     } else if (live || (s.open && s.views.some(isLive))) void this.connect();
+  }
+
+  /** Chooses a kind of board that is not plugged in. */
+  useAway(fqbn: string, name: string) {
+    this.useBoard({ port: `${AWAY}${fqbn}|${name}`, fqbn, name, simulated: false, away: true });
+  }
+
+  /** What to try when a board is plugged in but not in the list. */
+  async helpFind() {
+    await this.ask({
+      title: 'Your board is not listed?', text: 'The app lists every board that Windows sees as a USB serial port, a second or two after it is plugged in. If yours is missing, try another USB cable first: many only charge. Then try another USB port. If it is still missing, open Device Manager. An entry with a yellow sign means the driver is missing, usually CH340 or CP210x.', choices: ['Close'],
+    });
   }
 
   async setKind(fqbn: string) {
@@ -861,7 +883,7 @@ class App {
 
   work(s: Space, fqbn: string): Work {
     return {
-      sketch: s.sketch.folder, fqbn, port: s.port ?? '', speed: s.speeds[s.port ?? ''] ?? null,
+      sketch: s.sketch.folder, fqbn, port: awayBoard(s.port) ? '' : (s.port ?? ''), speed: s.speeds[s.port ?? ''] ?? null,
       files: Object.fromEntries(s.sketch.files.map((f) => [f.name, f.text])), profile: s.pinned && this.lock ? this.lock.profile : null,
     };
   }
@@ -925,7 +947,7 @@ class App {
     const fqbn = this.fqbn;
     if (!fqbn) return (this.bar = 'kinds'), false;
     const wire = this.wire;
-    this.verifyOnly = mode === 'verify';
+    this.verifyOnly = mode === 'verify' || !!board.away;
     wire.rewind = wire.hold = null;
     this.page = null;
     this.marks = [];
@@ -952,6 +974,7 @@ class App {
         note = `Your code was not compiled: ${p.missing === 'compiler' ? 'arduino-cli is not installed' : `support for ${board.name} is not installed`}.`;
       }
       if (mode === 'verify') return this.say(`Compiled: ${note || 'done'}.`), true;
+      if (board.away) return this.say(`Compiled for ${board.name}: ${note || 'done'}. Plug one in to upload.`, { label: 'Not listed?', run: () => void this.helpFind() }), false;
       if (!(await this.connect())) return false;
       const done = board.simulated ? await backend.simulate(board.port, this.step) : await backend.upload(this.work(s, fqbn), this.step);
       wire.baud = done.baud;

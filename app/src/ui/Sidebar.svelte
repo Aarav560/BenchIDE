@@ -73,8 +73,8 @@
     <button class="ic" aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)" onclick={() => app.side.to(0)}><Icon name="side" /></button>
   </div>
 
-  <button id="addr" class={{ off: !app.board }} title="Choose a board" onclick={() => (app.bar = 'boards')}>
-    <i></i><b>{app.board?.name ?? 'No board'}</b><span>{app.board ? (app.board.simulated ? '' : app.board.port) : (space?.port ?? '')}</span>
+  <button id="addr" class={{ off: !app.board || app.board.away }} title="Choose a board" onclick={() => (app.bar = 'boards')}>
+    <i></i><b>{app.board?.name ?? 'No board'}</b><span>{app.board ? (app.board.simulated ? '' : app.board.away ? 'Not connected' : app.board.port) : (space?.port ?? '')}</span>
   </button>
 
   <div id="runbox" class={{ busy: app.phase }}>

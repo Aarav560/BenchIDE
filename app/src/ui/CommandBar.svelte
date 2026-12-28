@@ -19,7 +19,11 @@
   const items = $derived.by((): Item[] => {
     switch (app.bar) {
       case 'boards':
-        return app.boards.map((b) => ({ label: b.name, icon: 'board', hint: b.simulated ? 'No hardware needed' : b.port, run: () => app.useBoard(b) }));
+        return [
+          ...app.boards.map((b): Item => ({ label: b.name, icon: 'board', hint: b.simulated ? 'No hardware needed' : b.port, run: () => app.useBoard(b) })),
+          { label: 'My board is plugged in but not listed', icon: 'board', run: () => app.helpFind() },
+          ...(all.length ? all : app.known).map(([fqbn, name]): Item => ({ label: name, icon: 'board', hint: 'Not connected', run: () => app.useAway(fqbn, name) })),
+        ];
       case 'kinds':
         return (all.length ? all : app.known).map(([fqbn, name]) => ({ label: name, icon: 'board', hint: fqbn === app.board?.fqbn ? 'Current' : '', run: () => app.setKind(fqbn) }));
       case 'builds':
@@ -35,7 +39,7 @@
         ];
       default: {
         const views = Object.keys(VIEWS).filter((t) => t !== 'output' || app.output) as IconName[];
-        const board = app.board && !app.board.simulated ? app.board : null;
+        const board = app.board && !app.board.simulated && !app.board.away ? app.board : null;
         // Other boards can be watched beside the one of this sketch.
         const others = app.boards.filter((o) => o.port !== app.space?.port);
         return [
@@ -75,7 +79,7 @@
     query = '';
     pick = 0;
     input?.focus();
-    if (app.bar === 'kinds') void app.allBoards().then((b) => (all = b));
+    if (app.bar === 'kinds' || app.bar === 'boards') void app.allBoards().then((b) => (all = b));
     if (app.bar === 'builds' && app.space) {
       builds = null;
       backend.builds(app.space.sketch.folder).then((b) => (builds = b)).catch((e) => { app.fail(e); app.bar = null; });

@@ -23,7 +23,7 @@ const errors = () => (app.marks.length ? app.marks.map((m) => `${m.file}:${m.lin
 const tools: Record<string, (a: Record<string, unknown>) => unknown> = {
   read_project: () => {
     const { sketch, file, pinned } = app.space!;
-    return show({ folder: sketch.folder, name: sketch.name, open_file: file, board: app.board?.name ?? null, fqbn: app.fqbn, port: app.board?.port ?? null, pinned_versions: pinned ? app.lock : null, files: sketch.files });
+    return show({ folder: sketch.folder, name: sketch.name, open_file: file, board: app.board?.name ?? null, fqbn: app.fqbn, port: app.board?.away ? null : (app.board?.port ?? null), pinned_versions: pinned ? app.lock : null, files: sketch.files });
   },
   list_boards: () => show(app.boards.map((b) => ({ ...b, in_use: b.port === app.space!.port }))),
   get_errors: errors,
@@ -33,7 +33,7 @@ const tools: Record<string, (a: Record<string, unknown>) => unknown> = {
   },
   upload: async () => {
     const board = app.board;
-    if (!board) throw new Error('No board is connected.');
+    if (!board || board.away) throw new Error('No board is connected.');
     await allowed('upload', { title: `Upload “${app.space!.sketch.name}” to ${board.name}?`, detail: board.port });
     if (app.phase) throw new Error('The app is busy with another build or upload. Try again shortly.');
     if (!(await app.run('upload'))) throw new Error(`${app.status}\n${errors()}`);

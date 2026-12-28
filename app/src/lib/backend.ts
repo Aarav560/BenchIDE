@@ -4,7 +4,7 @@ import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 export type Format = 'radar' | 'radar-decimal' | 'csv' | 'labels' | 'json-lines';
 export interface SourceFile { name: string; text: string }
 export interface Sketch { folder: string; name: string; files: SourceFile[] }
-export interface Board { port: string; fqbn: string | null; name: string; simulated: boolean }
+export interface Board { port: string; fqbn: string | null; name: string; simulated: boolean; /** Chosen without being plugged in: code can be checked for it, not uploaded. */ away?: boolean }
 export interface Diagnostic { error: boolean; message: string; file: string; line: number; column: number }
 export interface Problem { message: string; fix: string | null; diagnostics: Diagnostic[]; output: string; missing: 'compiler' | 'platform' | null }
 export interface Work { sketch: string; fqbn: string; port: string; speed: number | null; files: Record<string, string>; profile: string | null }

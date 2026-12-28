@@ -216,6 +216,27 @@ await Promise.all([
     await page.locator('#addr', { hasText: 'ESP32' }).waitFor();
     assert.deepEqual(await calls(page, 'pick_board'), [{ port: 'COM5', fqbn: 'esp32:esp32:esp32' }]);
   }),
+  check('a board can be chosen before it is plugged in, and is used once it is', async (page) => {
+    await page.evaluate(() => { bench.ports = []; });
+    await page.locator('#addr', { hasText: 'COM3' }).waitFor();
+    await page.click('#addr');
+    await page.locator('#list button', { hasText: 'My board is plugged in' }).click();
+    await page.locator('.ask', { hasText: 'CH340' }).waitFor();
+    await answer(page, 'Close');
+    await page.click('#addr');
+    await page.locator('#list button', { hasText: 'ESP32C6' }).waitFor();
+    await shot(page, 'boards');
+    await page.locator('#list button', { hasText: 'Arduino Uno' }).filter({ hasText: 'Not connected' }).click();
+    await page.locator('#addr', { hasText: 'Not connected' }).waitFor();
+    await page.click('#run');
+    await says(page, 'Compiled for Arduino Uno');
+    assert.equal((await calls(page, 'upload')).length, 0);
+    assert.equal((await calls(page, 'compile')).filter((c) => !c.background).at(-1).work.port, '');
+    await page.evaluate(() => { bench.ports = [{ port: 'COM9', fqbn: 'arduino:avr:uno', name: 'Arduino Uno', simulated: false }]; });
+    await page.locator('#addr', { hasText: 'COM9' }).waitFor();
+    await page.click('#run');
+    await says(page, 'Uploaded and verified');
+  }),
   check('named values offer a plot; the choice is remembered', async (page) => {
     await page.click('#tiles [aria-label=Serial]');
     await page.waitForFunction(() => window.bench.send);

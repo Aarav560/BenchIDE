@@ -7,7 +7,7 @@ Status: **works** (tried on Windows by the owner), **built** (in the app and tes
 | Open existing `.ino` sketches and sketchbook folders unchanged | built | |
 | Several tabs and files | built | |
 | Verify, errors at their line, warning level | built | |
-| Board and port selection, every board option menu | built | The menus come from the installed board support |
+| Board and port selection, every board option menu | built | A board can also be chosen before it is plugged in, to check code for it. The menus come from the installed board support |
 | Serial Monitor: speed, line endings, timestamps | built | Also search, filter, pause, recording, replay, and several boards at once |
 | Serial Plotter | built | Also radar, gauges, 3D, map, matrix, heatmap, table, controls, and panels of your own |
 | Autocomplete, go to definition, find and replace, formatting | built | |
