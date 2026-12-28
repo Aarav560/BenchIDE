@@ -1,6 +1,6 @@
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { backend, problem } from './backend';
-import type { Batch, Board, Format, Install, Lock, PanelInfo, Problem, Sketch, Step, Uploaded, Value, Work } from './backend';
+import type { Batch, Board, BoardMap, Format, Install, Lock, PanelInfo, Problem, Sketch, Step, Uploaded, Value, Work } from './backend';
 import type { Rgb } from './dither';
 import { THEMES, wear, type Theme } from './look';
 import { HELPER, helper, pinsOf, withHelper } from './pins';
@@ -95,6 +95,9 @@ class App {
   board = $derived(this.boards.find((b) => b.port === this.space?.port) ?? awayBoard(this.space?.port));
   fqbn = $derived(this.fqbnOf(this.space, this.board));
   wire = $derived(this.wireOf(this.space?.port ?? ''));
+  /** What the installed package says about the chosen board's pins. `missing` when there is no package. */
+  about = $state.raw<{ fqbn: string; map: BoardMap | null; missing: boolean } | null>(null);
+  map = $derived(this.about && this.about.fqbn === plain(this.fqbn ?? '') ? this.about.map : null);
   tint = $derived.by((): Rgb => {
     const { tints } = THEMES[this.prefs.theme];
     return tints[(this.space?.tint ?? 0) % tints.length]!;
@@ -214,6 +217,13 @@ class App {
     const base = plain(board.fqbn);
     const chosen = Object.entries(s.options[base] ?? {}).map(([k, v]) => `${k}=${v}`).join(',');
     return chosen ? `${base}:${chosen}` : board.fqbn;
+  }
+
+  /** Runs again when the board, its options or the installed packages change. */
+  async lookUpPins(fqbn: string | null, still: () => boolean) {
+    if (!fqbn) return void (this.about = null);
+    const found = await backend.boardDetails(fqbn).then((d) => ({ map: d.map, missing: false }), () => ({ map: null, missing: true }));
+    if (still()) this.about = { fqbn: plain(fqbn), ...found };
   }
 
   private async refreshBoards() {
@@ -815,7 +825,7 @@ class App {
     if (!s || !main) return;
     const text = withHelper(main.text);
     if (!text) return this.say('This sketch has no loop() to report from.');
-    const pins = pinsOf(s.sketch.files.filter((f) => f.name !== HELPER).map((f) => f.text).join('\n')).filter((p) => p.use);
+    const pins = pinsOf(s.sketch.files.filter((f) => f.name !== HELPER).map((f) => f.text).join('\n'), this.fqbn, this.map).filter((p) => p.use);
     try {
       if (!s.sketch.files.some((f) => f.name === HELPER)) s.sketch.files = (await backend.addFile(s.sketch.folder, HELPER)).files.map((f) => s.sketch.files.find((o) => o.name === f.name) ?? f);
       for (const [name, next] of [[HELPER, helper(pins)], [main.name, text]] as const) {
@@ -1025,7 +1035,8 @@ class App {
     this.fail(p, p.missing === 'compiler' ? { label: 'Try again', run: () => void this.run(mode) } : output);
   }
 
-  private async install(mode: Mode) {
+  /** Installs support for the chosen board, then goes on with what needed it. */
+  async install(mode?: Mode) {
     const board = this.board;
     if (!board?.fqbn || this.phase) return;
     const yes = await this.ask({
@@ -1034,7 +1045,8 @@ class App {
     if (yes !== 'Install') return;
     if (!(await this.task('Installing', (on) => backend.install(board.fqbn!, on)))) return (this.action = { label: 'Try again', run: () => void this.install(mode) }), undefined;
     this.installed++;
-    await this.run(mode);
+    if (mode) await this.run(mode);
+    else this.say(`Support for ${board.name} is installed.`);
   }
 
   async rollBack(id: number) {

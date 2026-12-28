@@ -51,7 +51,7 @@ const tools: Record<string, (a: Record<string, unknown>) => unknown> = {
     await backend.send(port, sent);
     return 'Sent.';
   },
-  get_pins: () => show(pinsOf(app.space!.sketch.files.map((f) => f.text).join('\n'), app.fqbn)),
+  get_pins: () => show(pinsOf(app.space!.sketch.files.map((f) => f.text).join('\n'), app.fqbn, app.map)),
   decode_crash: async () => {
     const { wire, space, fqbn } = app;
     const crash = wire.crash ?? (fqbn && (await backend.decodeCrash(space!.sketch.folder, fqbn, wire.port, wire.stream.tail(300))));

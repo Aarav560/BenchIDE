@@ -23,7 +23,7 @@ const AVR: Chip = { serial: [0, 1], pwm: [3, 5, 6, 9, 10, 11], highest: 19 };
 const CHIPS: Record<string, Chip> = {
   atmega328p: AVR,
   atmega2560: { serial: [0, 1], pwm: [...span(2, 13), 44, 45, 46], highest: 69 },
-  esp8266: { flash: span(6, 11), boot: [0, 2, 15], serial: [3, 1], highest: 16 },
+  esp8266: { flash: span(6, 11), boot: [0, 2, 15], serial: [3, 1], highest: 17 },
   esp32: { flash: span(6, 11), boot: [0, 2, 5, 12, 15], inputOnly: span(34, 39), serial: [3, 1], adc2: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27], highest: 39, missing: [20, 24, ...span(28, 31)] },
   esp32s2: { flash: span(26, 32), boot: [0, 45, 46], inputOnly: [46], usb: [19, 20], serial: [44, 43], adc2: span(11, 20), highest: 46, missing: span(22, 25) },
   esp32s3: { flash: span(26, 32), boot: [0, 3, 45, 46], usb: [19, 20], serial: [44, 43], adc2: span(11, 20), highest: 48, missing: span(22, 25) },
@@ -43,6 +43,14 @@ export function chipOf(fqbn: string | null | undefined, map?: BoardMap | null): 
   const chip = map?.chip || BOARDS[id] || id;
   return chip.startsWith('atmega') && maker !== 'arduino' ? undefined : CHIPS[chip];
 }
+
+const CHIP_NAMES: [RegExp, string][] = [[/^atmega/, 'ATmega'], [/^attiny/, 'ATtiny'], [/^at90/, 'AT90'], [/^esp32(?=.)/, 'ESP32-'], [/^cortex-/, 'Cortex-'], [/^imxrt/, 'i.MX RT']];
+/** As its maker writes it. */
+export function chipName(chip: string): string {
+  for (const [is, say] of CHIP_NAMES) if (is.test(chip)) return say + chip.replace(is, '').toUpperCase().replace('PLUS', '+');
+  return chip.toUpperCase();
+}
+export const isPort = (label: string) => /^P[A-Z]\d+$/.test(label);
 
 export const order = (p: string) => (p.startsWith('A') ? 100 + Number(p.slice(1)) : Number(p));
 

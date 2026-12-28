@@ -6,22 +6,23 @@ import { helper, limits, chipOf, pinNamed, pinsOf, roles } from '../src/lib/pins
 
 /** Read from the real packages by the test `real_packages` in crates/bench-build/src/pins.rs. */
 const maps = JSON.parse(readFileSync('tests/boards.json', 'utf8')) as Record<string, BoardMap>;
-const POWER = /^(3V3|5V|3V3EN|GND|AGND|RST|EN|VIN|VSYS|VBUS|VBAT|VREF|AREF|REF|REC|RUN|NC|RSV|BAT|USB|-)$/;
+const POWER = /^(3V3|5V|3V3EN|GND|AGND|RST|EN|VIN|VSYS|VBUS|VBAT|VREF|AREF|IOREF|REF|REC|RUN|NC|RSV|BAT|USB|-)$/;
 
 test('every label on a drawn board is a pin of that board', () => {
   for (const fqbn of drawn) {
     const map = maps[fqbn];
     expect(map, fqbn).toBeDefined();
     if (shieldOf(fqbn)) {
-      const wanted = [...Array(shieldOf(fqbn) === 'mega' ? 54 : 14).keys()].map(String).concat(['A0', 'A5']);
+      const wanted = [...Array(14).keys()].map(String).concat(['A0', 'A5']);
       expect(wanted.filter((w) => !pinNamed(map, w)), fqbn).toEqual([]);
       continue;
     }
-    const { left, right } = layoutOf(fqbn)!;
-    const labels = [...left, ...right].filter((l) => !POWER.test(l)).map((l) => l.split('=')[1] ?? l);
+    const { left, right, foot } = layoutOf(fqbn)!;
+    const labels = [...left, ...right, ...(foot?.flat() ?? [])].filter((l) => !POWER.test(l)).map((l) => l.split('=')[1] ?? l);
     expect(labels.filter((l) => !pinNamed(map, l) && !(/connect/.test(fqbn) && /^A[67]$/.test(l))), fqbn).toEqual([]);
     const numbers = labels.flatMap((l) => pinNamed(map, l)?.number ?? []);
-    expect(numbers.filter((n, i) => numbers.indexOf(n) !== i), `${fqbn}: twice`).toEqual([]);
+    // The Mega has its I2C pins at two places.
+    if (!foot) expect(numbers.filter((n, i) => numbers.indexOf(n) !== i), `${fqbn}: twice`).toEqual([]);
   }
 });
 

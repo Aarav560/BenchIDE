@@ -28,8 +28,6 @@ pub struct BoardDetails {
     pub programmers: Vec<(String, String)>,
     /// The board's pins, if its package describes them.
     pub map: Option<BoardMap>,
-    /// Where its maker shows them.
-    pub pinout: String,
 }
 
 /// A library or a platform, in the same words, so that one list can show both.
@@ -116,7 +114,6 @@ impl Catalog {
         let d = self.client.board_details(request).await.map_err(other)?.into_inner();
         Ok(BoardDetails {
             map: board_map(&Properties::new(&d.build_properties)),
-            pinout: d.pinout,
             name: d.name,
             options: d
                 .config_options

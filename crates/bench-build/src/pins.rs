@@ -406,21 +406,23 @@ fn plain_name(name: &str) -> Option<&str> {
 }
 
 /// Pins in the sense of the Espressif chips, whose packages only name the special ones.
-fn gpio(chip: &str) -> Option<Vec<std::ops::RangeInclusive<u32>>> {
-    Some(match chip {
-        "esp32" => vec![0..=19, 21..=23, 25..=27, 32..=39],
-        "esp32s2" => vec![0..=21, 26..=46],
-        "esp32s3" => vec![0..=21, 26..=48],
-        "esp32c2" => vec![0..=20],
-        "esp32c3" => vec![0..=21],
-        "esp32c5" => vec![0..=28],
-        "esp32c6" => vec![0..=30],
-        "esp32c61" => vec![0..=29],
-        "esp32h2" => vec![0..=27],
-        "esp32p4" => vec![0..=54],
-        "esp8266" => vec![0..=16],
+fn gpio(chip: &str) -> Option<BTreeSet<u32>> {
+    let spans: &[(u32, u32)] = match chip {
+        "esp32" => &[(0, 19), (21, 23), (25, 27), (32, 39)],
+        "esp32s2" => &[(0, 21), (26, 46)],
+        "esp32s3" => &[(0, 21), (26, 48)],
+        "esp32c2" => &[(0, 20)],
+        "esp32c3" => &[(0, 21)],
+        "esp32c5" => &[(0, 28)],
+        "esp32c6" => &[(0, 30)],
+        "esp32c61" => &[(0, 29)],
+        "esp32h2" => &[(0, 27)],
+        "esp32p4" => &[(0, 54)],
+        // 17 stands for the one analog input.
+        "esp8266" => &[(0, 17)],
         _ => return None,
-    })
+    };
+    Some(spans.iter().flat_map(|(first, last)| *first..=*last).collect())
 }
 
 /// `None` when the package does not say.
@@ -500,7 +502,7 @@ fn pins(reader: &Reader, chip: &str) -> (Vec<BoardPin>, bool) {
     let range = gpio(chip).or_else(|| {
         // This package writes 31 where a board has no such pin.
         chip.starts_with("rp2")
-            .then(|| vec![0..=known("NUM_DIGITAL_PINS").filter(|n| (1..=48).contains(n)).unwrap_or(30) - 1])
+            .then(|| (0..known("NUM_DIGITAL_PINS").filter(|n| (1..=48).contains(n)).unwrap_or(30)).collect())
     });
     let mut named: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     let mut add = |name: &str, text: &str| {
@@ -509,7 +511,7 @@ fn pins(reader: &Reader, chip: &str) -> (Vec<BoardPin>, bool) {
         let Some(number) = number.filter(|n| *n < MOST_PINS) else {
             return;
         };
-        if range.as_ref().is_some_and(|r| !r.iter().any(|r| r.contains(&number))) {
+        if range.as_ref().is_some_and(|r| !r.contains(&number)) {
             return;
         }
         let names = named.entry(number).or_default();
@@ -554,10 +556,10 @@ fn pins(reader: &Reader, chip: &str) -> (Vec<BoardPin>, bool) {
     let mut complete = ports >= 4;
     if let Some(range) = &range {
         // Boards that print D0, D1 … on themselves have no others.
-        if named_by("D") < 4 {
-            numbers.extend(range.iter().cloned().flatten());
+        if named_by("D") < 4 || chip == "esp8266" {
+            numbers.extend(range);
         }
-        complete = range.iter().cloned().flatten().all(|n| numbers.contains(&n));
+        complete = range.is_subset(&numbers);
     } else if ports < 4 {
         let count = [
             "NUM_DIGITAL_PINS",
@@ -579,7 +581,7 @@ fn pins(reader: &Reader, chip: &str) -> (Vec<BoardPin>, bool) {
         .iter()
         .find(|(_, names)| names.iter().any(|n| n == "A0"))
         .map(|(n, _)| *n)
-        .filter(|n| *n > 9 && range.is_none());
+        .filter(|n| *n > 9 && range.is_none() || chip == "esp8266");
     let pwm = |n: u32| {
         let (argument, body) = reader.calls.get("digitalPinHasPWM")?;
         reader.evaluate(body, Some((argument, i64::from(n))), 0)

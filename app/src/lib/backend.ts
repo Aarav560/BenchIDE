@@ -29,7 +29,7 @@ export interface BoardOption { id: string; label: string; values: [id: string, l
 export interface BoardPin { number: number; label: string; names: string[]; pwm: boolean }
 /** A board's pins, read from its package. `complete` is false when the package only names some of them. */
 export interface BoardMap { chip: string; complete: boolean; pins: BoardPin[] }
-export interface BoardDetails { name: string; options: BoardOption[]; programmers: [id: string, name: string][]; map: BoardMap | null; pinout: string }
+export interface BoardDetails { name: string; options: BoardOption[]; programmers: [id: string, name: string][]; map: BoardMap | null }
 export interface Package {
   id: string; name: string; author: string; about: string; website: string; installed: string; versions: string[]; fits: boolean; size: number;
 }

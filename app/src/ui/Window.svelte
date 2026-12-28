@@ -26,6 +26,12 @@
   $effect(() => document.documentElement.style.setProperty('--tint', `rgb(${app.tint})`));
   $effect(serve);
   $effect(() => {
+    void app.installed;
+    let still = true;
+    void app.lookUpPins(app.fqbn, () => still);
+    return () => (still = false);
+  });
+  $effect(() => {
     if (!app.prefs.assistant) return;
     backend.openAssistant((call) => void answer(call)).catch((e) => app.fail(e));
     return () => {

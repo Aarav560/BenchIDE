@@ -19,6 +19,8 @@ const panels = [...own, ...added].map(([id, folder, built_in]) => {
   const m = JSON.parse(readFileSync(`${folder}/panel.json`, 'utf8'));
   return { inputs: [], settings: [], permissions: [], ...m, inputs: (m.inputs ?? []).map((i) => ({ optional: false, ...i })), id, built_in, allowed: built_in ? (m.permissions ?? []) : [], folder: built_in ? null : folder };
 });
+// Real pins, read from the boards' packages.
+const maps = JSON.parse(readFileSync(root('tests/boards.json'), 'utf8'));
 const strange = (id, permissions = []) => ({ id, name: id, version: '1.0.0', about: '', inputs: [], settings: [], permissions, built_in: false, allowed: [], folder: '/x' });
 panels.push(strange('escape', ['send']), strange('loop'));
 const PAGES = {
@@ -50,7 +52,7 @@ async function servePanel(route) {
 }
 
 /** Runs in the page before the app: the same commands as app/src-tauri/src/lib.rs, answered from `window.bench`. */
-function fake(panels) {
+function fake([panels, maps]) {
   const callbacks = new Map();
   let ids = 0;
   const sender = (mark) => {
@@ -62,7 +64,7 @@ function fake(panels) {
   const quiet = { text: '', readings: [], format: null, unclear: [], bad: 0, lost: 0, state: null };
   const fail = (o) => { throw { message: '', fix: null, diagnostics: [], output: '', missing: null, ...o }; };
   const b = (window.bench = {
-    calls: [], disk: {}, answer: true, send: null, broken: false, installed: true, lock: null, ui: null, panels, crash: null, readOnly: false, ports: [
+    calls: [], disk: {}, answer: true, send: null, broken: false, installed: true, lock: null, ui: null, panels, maps, crash: null, readOnly: false, ports: [
       { port: 'COM3', fqbn: 'arduino:avr:uno', name: 'Arduino Uno', simulated: false },
       { port: 'COM5', fqbn: null, name: 'USB Serial', simulated: false },
     ],
@@ -81,10 +83,11 @@ function fake(panels) {
     panels: () => b.panels, panel_stamp: () => b.stamp ?? 1, library_panels: () => (b.brings ? [['RadarKit', '/lib/RadarKit']] : []), add_panel: () => 'plot-example',
     allow_panel: ({ id, permission }) => { b.panels = b.panels.map((p) => (p.id === id ? { ...p, allowed: [permission] } : p)); },
     remove_panel: ({ id }) => { b.panels = b.panels.filter((p) => p.id !== id); },
-    all_boards: () => [['esp32:esp32:esp32c6', 'ESP32C6 Dev Module']], pinned: () => b.lock, pop_out: ({ query }) => { b.popped = query; },
+    all_boards: () => [['esp32:esp32:esp32c6', 'ESP32C6 Dev Module'], ['arduino:avr:mega', 'Arduino Mega'], ['rp2040:rp2040:rpipico', 'Raspberry Pi Pico'], ['esp8266:esp8266:nodemcuv2', 'NodeMCU 1.0'],
+      ['teensy:avr:teensy41', 'Teensy 4.1'], ['STMicroelectronics:stm32:Nucleo_64', 'Nucleo-64'], ['arduino:avr:nano', 'Arduino Nano'], ['a:b:unheard', 'Unheard Of']], pinned: () => b.lock, pop_out: ({ query }) => { b.popped = query; },
     pin: () => (b.lock = { profile: 'pinned', fqbn: 'arduino:avr:uno', platforms: [{ name: 'arduino:avr', version: '1.8.8', from: '' }], libraries: [{ name: 'Servo', version: '1.3.0', from: '' }] }),
     unpin: () => { b.lock = null; }, restore: () => null, set_warnings: () => null, program_path: () => 'C:\\Apps\\BenchIDE.exe',
-    board_details: ({ fqbn }) => ({ name: 'Arduino Uno', options: [{ id: 'cpu', label: 'Processor', values: [['a', 'New Bootloader', true], ['b', 'Old Bootloader', false]] }], programmers: [['usbasp', 'USBasp'], ['isp', 'Arduino as ISP']], fqbn }),
+    board_details: ({ fqbn }) => { const map = b.maps[fqbn.split(':').slice(0, 3).join(':')]; if (!map) fail({ message: 'Not installed.' }); return { name: 'Arduino Uno', options: [{ id: 'cpu', label: 'Processor', values: [['a', 'New Bootloader', true], ['b', 'Old Bootloader', false]] }], programmers: [['usbasp', 'USBasp'], ['isp', 'Arduino as ISP']], map }; },
     libraries: ({ words }) => [{ id: 'Servo', name: 'Servo', author: 'Arduino', about: 'Controls <b>servo</b> motors.', website: '', installed: '1.2.2', versions: ['1.3.0', '1.2.2'], fits: true, size: 60000 },
       { id: 'RadarKit', name: 'RadarKit', author: 'Somebody', about: 'Draws radars.', website: '', installed: '', versions: ['2.0.0'], fits: false, size: 9000 }].filter((p) => p.name.toLowerCase().includes(words.toLowerCase())),
     board_packages: () => [{ id: 'esp32:esp32', name: 'esp32', author: 'Espressif', about: 'ESP32 boards', website: '', installed: '', versions: ['3.3.4'], fits: true, size: 0 }],
@@ -147,7 +150,7 @@ async function check(name, test) {
   page.on('pageerror', (e) => errors.push(e.message));
   try {
     await page.route('http://panel.localhost/**', servePanel);
-    await page.addInitScript(fake, panels);
+    await page.addInitScript(fake, [panels, maps]);
     await page.goto('http://localhost:4181');
     await page.locator('#status', { hasText: 'Ready' }).waitFor({ timeout: 8000 });
     await test(page);
@@ -236,6 +239,35 @@ await Promise.all([
     await page.locator('#addr', { hasText: 'COM9' }).waitFor();
     await page.click('#run');
     await says(page, 'Uploaded and verified');
+  }),
+  check('every installed board has a map of its pins', async (page) => {
+    const code = 'const int relay = 26;\nvoid setup() { pinMode(relay, OUTPUT); pinMode(LED_BUILTIN, OUTPUT); pinMode(12, INPUT); pinMode(SDA, INPUT); }\nvoid loop() {\n}\n';
+    await bench(page, { disk: { 'radar.ino': code } });
+    await page.evaluate(() => { bench.ports = []; window.dispatchEvent(new Event('focus')); });
+    const use = async (name, title) => {
+      await page.click('#addr');
+      await page.locator('#list button', { hasText: name }).filter({ hasText: 'Not connected' }).first().click();
+      await page.locator('.board', { hasText: title }).waitFor();
+    };
+    await page.click('#tiles [aria-label=Pins]');
+    await use('ESP32', 'ESP32-DevKitC V4');
+    await page.locator('.pin.used', { hasText: 'relay' }).click();
+    await page.locator('.chosen', { hasText: 'Your sketch: relay' }).waitFor();
+    await page.locator('.pin.avoid', { hasText: 'CLK' }).waitFor();
+    await shot(page, 'pins-esp32');
+    for (const [name, title] of [['Mega', 'Mega 2560'], ['Pico', 'Pico'], ['NodeMCU', 'NodeMCU 1.0'], ['Teensy', 'Teensy 4.1'], ['Nucleo', 'Nucleo-64'], ['Nano', 'Nano']]) {
+      await use(name, title);
+      await page.locator('.pin.used').first().waitFor();
+      await shot(page, `pins-${name.toLowerCase()}`);
+    }
+    // A board whose support is not installed offers it, and then shows the map.
+    await page.click('#addr');
+    await page.locator('#list button', { hasText: 'Unheard' }).click();
+    await page.locator('.get', { hasText: 'comes with its board support' }).waitFor();
+    await page.evaluate(() => { bench.maps['a:b:unheard'] = bench.maps['arduino:avr:nano']; });
+    await page.click('.get button');
+    await answer(page, 'Install');
+    await page.locator('.board', { hasText: 'Unheard' }).waitFor();
   }),
   check('named values offer a plot; the choice is remembered', async (page) => {
     await page.click('#tiles [aria-label=Serial]');
@@ -426,7 +458,7 @@ await Promise.all([
     await page.waitForFunction(() => window.bench.popped);
     const query = await page.evaluate(() => window.bench.popped);
     const other = await page.context().newPage();
-    await other.addInitScript(fake, panels);
+    await other.addInitScript(fake, [panels, maps]);
     await other.goto(`http://localhost:4181/?${query}`);
     await other.locator('pre', { hasText: 'before' }).waitFor();
     await batch(page, { text: 'after\n' });

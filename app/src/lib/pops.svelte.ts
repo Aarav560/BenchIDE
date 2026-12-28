@@ -4,7 +4,7 @@ import { app, portOf, type Preferences, type Space, type View } from './app.svel
 import { problem, type Batch, type Board, type PanelInfo, type Reading } from './backend';
 import type { Line } from './stream';
 
-interface State { space: Space; prefs: Preferences; panels: PanelInfo[]; boards: Board[]; connected: boolean; baud: number }
+interface State { space: Space; prefs: Preferences; panels: PanelInfo[]; boards: Board[]; connected: boolean; baud: number; about: typeof app.about }
 interface Past { readings: Reading[]; lines: Line[]; partial: string }
 type Message =
   | { is: 'hello' | 'bye'; from: string }
@@ -58,7 +58,7 @@ export function serve() {
       const { port, folder } = parts(to);
       const space = app.spaces.find((s) => s.sketch.folder === folder);
       const wire = app.wireOf(port);
-      if (space) post({ is: 'state', to, state: $state.snapshot({ space: { ...space, port, open: true }, prefs: app.prefs, panels: app.panels, boards: app.boards, connected: wire.connected, baud: wire.baud }) as State });
+      if (space) post({ is: 'state', to, state: $state.snapshot({ space: { ...space, port, open: true }, prefs: app.prefs, panels: app.panels, boards: app.boards, connected: wire.connected, baud: wire.baud, about: app.about }) as State });
     }
   });
   return () => channel.close();
@@ -79,12 +79,13 @@ export function join(): View {
   });
   channel.onmessage = ({ data: m }: MessageEvent<Message>) => {
     if (m.is === 'state' && m.to === me) {
-      const { space, prefs, panels, boards, connected, baud } = m.state;
+      const { space, prefs, panels, boards, connected, baud, about } = m.state;
       if (connected && !wire.connected && wire.baud) wire.reset();
       wire.wanted = wire.connected = connected;
       wire.baud = baud;
       app.spaces = [space];
       app.boards = boards;
+      app.about = about;
       app.panels = panels;
       app.setPreferences(prefs);
     } else if (m.is === 'past' && m.to === me) {
