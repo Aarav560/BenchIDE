@@ -158,7 +158,7 @@ function kinds(panel) {
           });
           g.strokeStyle = panel.ink(0.2);
           g.fillStyle = panel.ink(0.65);
-          g.font = '12.5px "Inter Variable"';
+          g.font = `12.5px ${getComputedStyle(document.body).fontFamily}`;
           g.textAlign = 'center';
           for (let i = 1; i <= 4; i++) {
             g.beginPath();

@@ -89,7 +89,7 @@ export default function (panel) {
     }
     if (trouble) {
       g.fillStyle = panel.ink(0.65);
-      g.font = '13px "Inter Variable"';
+      g.font = `13px ${getComputedStyle(document.body).fontFamily}`;
       g.fillText(trouble, 18, 16);
     }
   });

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { app, plain } from '../lib/app.svelte';
   import { backend, type BoardDetails } from '../lib/backend';
-  import { THEMES, type Theme } from '../lib/look';
   import Icon from './Icon.svelte';
+  import Look from './Look.svelte';
 
   const LEVELS = [['none', 'None'], ['default', 'Default'], ['more', 'More'], ['all', 'All']] as const;
   let details = $state.raw<BoardDetails | null>(null);
@@ -83,17 +83,7 @@
     <label>Warnings<select value={app.warnings} onchange={(e) => warnings(e.currentTarget.value)}>{#each LEVELS as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>
   </section>
 
-  <section>
-    <h2>Look</h2>
-    <div class="themes" role="group" aria-label="Theme">
-      {#each Object.entries(THEMES) as [id, t] (id)}
-        <button aria-pressed={app.prefs.theme === id} onclick={() => app.setPreferences({ theme: id as Theme })}><i style:background={`linear-gradient(90deg, rgb(${t.back}) 34%, rgb(${t.card}) 34%)`}></i>{t.name}</button>
-      {/each}
-    </div>
-    <label>Text size in the editor<input class="field" type="number" min="9" max="30" step="0.5" value={app.prefs.font} onchange={(e) => app.setPreferences({ font: Math.min(30, Math.max(9, Number(e.currentTarget.value) || 13.5)) })} /></label>
-    <label>Reduce animation<input type="checkbox" checked={app.prefs.reduced} onchange={(e) => app.setPreferences({ reduced: e.currentTarget.checked })} /></label>
-    <label>Load map images from openstreetmap.org<input type="checkbox" checked={app.prefs.maps} onchange={(e) => app.setPreferences({ maps: e.currentTarget.checked })} /></label>
-  </section>
+  <Look />
 
   <section>
     <h2>Lists of boards</h2>
@@ -123,12 +113,9 @@
   .rows { max-width: 640px; }
   section { padding: 0 0 26px; } h2 { font-size: 15px; font-weight: 600; padding-bottom: 6px; }
   label { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 42px; border-bottom: 1px solid var(--line); }
-  label select { max-width: 60%; } input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--tint); } input[type='number'] { width: 84px; }
+  label select { max-width: 60%; } input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--tint); }
   .line { display: flex; align-items: center; gap: 10px; min-height: 42px; border-bottom: 1px solid var(--line); } .line > :first-child { margin-right: auto; } .soft { color: var(--soft); }
   p { padding: 10px 0 0; color: var(--soft); line-height: 1.5; max-width: 60ch; }
-  .themes { display: flex; gap: 8px; padding: 4px 0 12px; }
-  .themes button { width: 104px; padding: 6px 6px 8px; border-radius: 12px; background: var(--lift); } .themes [aria-pressed='true'] { box-shadow: 0 0 0 2px var(--tint); }
-  .themes i { display: block; height: 52px; margin-bottom: 7px; border-radius: 7px; }
   code { position: relative; display: block; margin-top: 8px; padding: 10px 84px 10px 12px; border-radius: 9px; background: var(--lift); font: 12.5px/19px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   code button { position: absolute; right: 6px; top: 5px; font: 13px var(--ui); }
   form { display: flex; gap: 6px; margin-top: 10px; } form input { flex: 1; } form button { height: 34px; }

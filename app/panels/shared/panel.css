@@ -1,9 +1,9 @@
 /* The app's look, for every panel. */
 @font-face { font-family: 'Inter Variable'; src: url('/shared/inter.woff2') format('woff2'); font-weight: 100 900; }
-:root { --a: 242 242 243; --scheme: dark; color-scheme: var(--scheme); --tint: #a9bcff; --ink: rgb(var(--a)); --soft: #a0a0a6; --dim: #808087; --card: #0d0d0e; --line: rgb(var(--a) / .09); --lift: rgb(var(--a) / .07); --err: #ff6f61; }
+:root { --a: 242 242 243; --scheme: dark; color-scheme: var(--scheme); --tint: #a9bcff; --ink: rgb(var(--a)); --soft: #a0a0a6; --dim: #808087; --card: #0d0d0e; --line: rgb(var(--a) / .09); --lift: rgb(var(--a) / .07); --err: #ff6f61; --ui: 'Inter Variable', 'Segoe UI', sans-serif; }
 * { box-sizing: border-box; min-width: 0; }
 html, body { height: 100%; margin: 0; }
-body { overflow: hidden; background: var(--card); color: var(--ink); font: 13.5px/1.35 'Inter Variable', 'Segoe UI', sans-serif; letter-spacing: -.006em; user-select: none; cursor: default; padding: 0 18px 16px; }
+body { overflow: hidden; background: var(--card); color: var(--ink); font: 13.5px/1.35 var(--ui); letter-spacing: -.006em; user-select: none; cursor: default; padding: 0 18px 16px; }
 button { height: 34px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--lift); color: inherit; font: inherit; }
 button:hover { background: rgb(var(--a) / .13); }
 button:active, button.on { background: var(--ink); color: var(--card); }

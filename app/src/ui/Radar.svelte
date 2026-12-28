@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { CELL, dither, sharp } from '../lib/dither';
-  import { ink, soft } from '../lib/look';
+  import { ink, soft, look } from '../lib/look';
   import { clamp } from '../lib/spring';
   import { match, nearest, sweep, valueOf, type Echo } from '../lib/stream';
   import type { Wire } from '../lib/wire.svelte';
@@ -102,7 +102,7 @@
     const { g } = sharp(lines);
     const point = (deg: number, r: number) => [cx + Math.cos((deg * Math.PI) / 180) * r, cy - Math.sin((deg * Math.PI) / 180) * r] as const;
     g.lineWidth = 1;
-    g.font = '500 13px "Inter Variable", sans-serif';
+    g.font = `500 13px ${look.ui}`;
     g.textAlign = 'center';
     g.fillStyle = soft();
     for (let i = 1; i <= 4; i++) {

@@ -83,7 +83,7 @@
 
   // What the panel should look like.
   $effect(() => {
-    void app.prefs.theme;
+    void app.worn;
     if (ready) post({ is: 'state', tint: [...app.tint], look: variables(), reduced: app.prefs.reduced, connected: wire.connected, now: performance.now() });
   });
   $effect(() => { if (ready) post({ is: 'state', settings }); });

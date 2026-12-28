@@ -33,6 +33,7 @@
       case 'panels':
         return [
           ...app.panels.map((p): Item => ({ label: p.name, icon: 'panels', hint: app.isShown(`ext:${p.id}`) ? 'Open' : '', run: () => app.show(`ext:${p.id}`) })),
+          { label: 'Browse example modules', icon: 'packages', run: () => app.browseModules() },
           { label: 'Add a module from a zip', icon: 'plus', run: () => app.addPanel(false) },
           { label: 'Add a module from a folder', icon: 'folder', run: () => app.addPanel(true) },
           { label: 'Create a new module', icon: 'plus', run: () => app.makeModule() },
@@ -55,6 +56,7 @@
           { label: 'Open the radar example', icon: 'radar', run: () => app.openExample() },
           { label: 'Libraries and boards', icon: 'packages', run: () => (app.page = 'packages') },
           { label: 'Settings', icon: 'settings', hint: 'Ctrl+,', run: () => (app.page = 'settings') },
+          { label: 'Colours and fonts', icon: 'settings', run: () => (app.page = 'settings') },
           { label: 'Format the code', icon: 'output', hint: 'Ctrl+T', run: () => app.format() },
           ...app.spaces.map((s, i): Item => ({ label: `Go to ${s.sketch.name}`, icon: 'file', hint: i === app.at ? 'Current' : '', run: () => app.go(i) })).filter((_, i) => i !== app.at),
           { label: 'Choose a board', icon: 'board', run: () => {}, next: 'boards' },

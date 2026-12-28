@@ -2,7 +2,10 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { backend, problem } from './backend';
 import type { Batch, Board, BoardMap, Format, Install, Lock, PanelInfo, Problem, Sketch, Step, Uploaded, Value, Work } from './backend';
 import type { Rgb } from './dither';
-import { THEMES, wear, type Theme } from './look';
+import { EXAMPLES, type Example } from './gallery';
+import { codeOf, manifestOf } from './module';
+import { look, wear, type Custom, type Theme } from './look';
+import { settle, shift, type Edit, type Mark } from './marks';
 import { HELPER, helper, pinsOf, withHelper } from './pins';
 import { Spring, clamp, motion } from './spring';
 import { match } from './stream';
@@ -42,9 +45,18 @@ export interface Space {
 }
 type Kept = Omit<Space, 'sketch'>;
 type Saved = { folder: string } & Kept;
-export interface Preferences { reduced: boolean; theme: Theme; font: number; assistant: boolean; maps: boolean }
-export interface Mark { file: string; line: number; column: number; message: string; error: boolean }
+export interface Preferences {
+  reduced: boolean; theme: Theme; font: number; assistant: boolean; maps: boolean;
+  custom: Custom; codeFont: string; uiFont: string; spacing: number; bold: boolean; ligatures: boolean;
+  wrap: boolean; numbers: boolean; minimap: boolean; folding: boolean; brackets: boolean;
+}
+export const PREFERENCES: Preferences = {
+  reduced: motion.reduced, theme: 'black', font: 13.5, assistant: false, maps: false,
+  custom: {}, codeFont: '', uiFont: '', spacing: 1.56, bold: true, ligatures: false,
+  wrap: false, numbers: true, minimap: false, folding: true, brackets: false,
+};
 export type Bar = 'commands' | 'boards' | 'kinds' | 'builds' | 'panels';
+export type Shelf = 'libraries' | 'boards' | 'examples' | 'panels';
 export type Mode = 'run' | 'verify' | 'upload';
 export interface Question { title: string; text: string; detail?: string; choices: string[]; done: (choice: string | null) => void }
 
@@ -68,17 +80,24 @@ class App {
   boards = $state<Board[]>([]);
   known = $state.raw<[string, string][]>([]);
   panels = $state.raw<PanelInfo[]>([]);
-  prefs = $state<Preferences>({ reduced: motion.reduced, theme: 'black', font: 13.5, assistant: false, maps: false });
+  prefs = $state<Preferences>({ ...PREFERENCES });
+  /** Counts up when the colours or fonts change, for everything that draws with them. */
+  worn = $state(0);
+  private wearing = '';
   warnings = $state('');
   boardLists = $state.raw<string[]>([]);
   status = $state('');
   action = $state.raw<Action | null>(null);
   phase = $state<string | null>(null);
   marks = $state.raw<Mark[]>([]);
+  /** Counts the builds that had something to say, so that the editor goes to an error once. */
+  found = 0;
   output = $state('');
   bar = $state<Bar | null>(null);
   /** Covers the editor and the views. */
   page = $state<'packages' | 'settings' | 'creator' | null>(null);
+  /** What Libraries and boards shows. */
+  shelf = $state<Shelf>('libraries');
   /** The module that is open in the module creator, or null for a new one. */
   making = $state.raw<PanelInfo | null>(null);
   questions = $state.raw<Question[]>([]);
@@ -101,8 +120,8 @@ class App {
   about = $state.raw<{ fqbn: string; map: BoardMap | null; missing: boolean } | null>(null);
   map = $derived(this.about && this.about.fqbn === plain(this.fqbn ?? '') ? this.about.map : null);
   tint = $derived.by((): Rgb => {
-    const { tints } = THEMES[this.prefs.theme];
-    return tints[(this.space?.tint ?? 0) % tints.length]!;
+    void this.worn;
+    return look.tints[(this.space?.tint ?? 0) % look.tints.length]!;
   });
 
   /** Read by the draw loop; not reactive on purpose. */
@@ -178,12 +197,21 @@ class App {
     backend.remember($state.snapshot(ui)).catch((e) => this.fail(e));
   }
 
+  private prefsTimer = 0;
   setPreferences(change: Partial<Preferences>) {
     Object.assign(this.prefs, change);
     motion.reduced = this.prefs.reduced;
     document.documentElement.classList.toggle('still', this.prefs.reduced);
-    wear(this.prefs.theme);
-    this.remember();
+    const { theme, custom, codeFont, uiFont } = this.prefs;
+    const wish = JSON.stringify([theme, custom, codeFont, uiFont]);
+    if (wish !== this.wearing) {
+      this.wearing = wish;
+      wear({ theme, custom, codeFont, uiFont });
+      this.worn++;
+    }
+    // A colour being dragged changes many times a second.
+    clearTimeout(this.prefsTimer);
+    this.prefsTimer = window.setTimeout(() => this.remember(), 250);
   }
 
   say(text: string, action: Action | null = null) {
@@ -616,6 +644,27 @@ class App {
     this.page = 'creator';
   }
 
+  browseModules() {
+    this.shelf = 'panels';
+    this.page = 'packages';
+  }
+
+  /** Adds one of the example modules. It is the user's from then on, and can be changed. */
+  async addExample(e: Example) {
+    try {
+      await backend.saveModule(manifestOf(e.id, e.name, '1.0.0', e.pieces), codeOf(e.pieces), null, true, true);
+      await this.refreshPanels();
+      this.say(`“${e.name}” is added.`, { label: 'Open it', run: () => this.show(`ext:${e.id}`) });
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  async sharePanel(p: PanelInfo) {
+    const path = await save({ title: `Share “${p.name}”`, defaultPath: `${p.id}.zip`, filters: [{ name: 'Module', extensions: ['zip'] }] });
+    if (path) await backend.shareModule(p.id, path).then(() => this.say(`“${p.name}” is in ${path}. Others add it under Modules, Add from a zip.`), (e) => this.fail(e));
+  }
+
   async createPanel() {
     const path = await save({ title: 'New module', defaultPath: 'my-module' });
     if (!path) return;
@@ -627,6 +676,11 @@ class App {
   }
 
   async removePanel(id: string) {
+    const panel = this.panels.find((p) => p.id === id);
+    if (panel?.pieces?.length && !EXAMPLES.some((e) => e.id === id)) {
+      const yes = await this.ask({ title: `Delete “${panel.name}”?`, text: 'It was made in the module creator and is only on this computer. Share it first to keep a copy.', choices: ['Delete it', 'Keep it'] });
+      if (yes !== 'Delete it') return;
+    }
     for (const s of this.spaces) {
       s.views = s.views.filter((v) => kindOf(v) !== `ext:${id}`);
       if (!s.views.length) [s.views, s.open] = [['serial'], false];
@@ -712,8 +766,9 @@ class App {
     if (path) await backend.newSketch(path).then((s) => this.add(s)).catch((e) => this.fail(e));
   }
 
-  async openExample(path?: string) {
-    await (path ? backend.copyExample(path) : backend.openExample()).then((s) => this.add(s)).catch((e) => this.fail(e));
+  /** From a board or a library by its path, or one of the app's own by its name. */
+  async openExample(path?: string, name?: string) {
+    await (path ? backend.copyExample(path) : backend.openExample(name)).then((s) => this.add(s)).catch((e) => this.fail(e));
   }
 
   async newFile(name: string) {
@@ -772,12 +827,12 @@ class App {
     return s.sketch.files[0]?.text ?? '';
   }
 
-  edited(space: Space, name: string, text: string) {
+  edited(space: Space, name: string, text: string, changes?: Edit[]) {
     const file = space.sketch.files.find((f) => f.name === name);
     if (!file || file.text === text) return;
     file.text = text;
     this.edits++;
-    if (this.marks.length) this.marks = [];
+    if (this.marks.length) this.marks = changes ? shift(this.marks, name, changes) : this.marks.filter((m) => m.file !== name);
     this.dirty.set(`${space.sketch.folder}/${name}`, { space, name });
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => void this.saveAll(), AUTOSAVE);
@@ -932,7 +987,8 @@ class App {
     if (!s || !fqbn || this.phase || !this.buildable.has(plain(fqbn))) return;
     const edits = this.edits;
     try {
-      await backend.compile(this.work(s, fqbn), true, () => {});
+      const compiled = await backend.compile(this.work(s, fqbn), true, () => {});
+      if (this.edits === edits && this.space === s && !this.phase) this.mark(s, { diagnostics: compiled?.warnings ?? [], output: '' });
     } catch (e) {
       // Half-typed code is wrong most of the time, so a quiet build only marks the line.
       if (this.edits === edits && this.space === s && !this.phase) this.mark(s, problem(e));
@@ -940,7 +996,12 @@ class App {
   }
 
   private mark(s: Space, p: Pick<Problem, 'diagnostics' | 'output'>) {
-    this.marks = p.diagnostics.map((d) => ({ ...d, file: this.inSketch(s, d.file) }));
+    this.found++;
+    this.marks = p.diagnostics.map((d) => {
+      const file = this.inSketch(s, d.file);
+      const text = s.sketch.files.find((f) => f.name === file)?.text;
+      return text === undefined ? { ...d, file } : settle({ ...d, file }, text);
+    });
     this.output = p.output;
   }
 
@@ -1035,7 +1096,8 @@ class App {
     if (first && s.sketch.files.some((f) => f.name === first.file)) {
       s.file = first.file;
       const where = first.file === s.sketch.files[0]!.name ? '' : ` of ${first.file}`;
-      return this.say(`${not} Line ${first.line}${where} has an error.`, output);
+      const others = this.marks.filter((m) => m.error).length - 1;
+      return this.say(`${not} Line ${first.line}${where} has an error.${others > 0 ? ` ${others} more ${others > 1 ? 'follow' : 'follows'}; F8 goes to the next.` : ''}`, output);
     }
     if (first) return this.say(`${not} ${first.message}, in ${first.file.split('/').pop()}.`, output);
     if (p.missing === 'platform') return this.say(p.message, { label: 'Install it', run: () => void this.install(mode) });

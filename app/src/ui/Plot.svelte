@@ -60,7 +60,7 @@
     const Y = (v: number) => 8 + (1 - (v - low) / (high - low)) * (h - 16);
 
     const { g } = sharp(lines);
-    g.font = '13px "Inter Variable", sans-serif';
+    g.font = `13px ${look.ui}`;
     g.textAlign = 'right';
     g.textBaseline = 'middle';
     g.lineWidth = 1;
