@@ -96,4 +96,4 @@ The sketches are the app's own and the examples of each package. Those that fail
 
 1. The owner's run of the installer on Windows, then of [HARDWARE.md](HARDWARE.md).
 2. The upload timings for [BENCHMARKS.md](BENCHMARKS.md), which need the boards.
-3. Step debugging (Milestone 8), which the brief plans separately.
+3. Step debugging (Milestone 8): planned in [DEBUGGING.md](DEBUGGING.md), waiting for the owner's go-ahead.
