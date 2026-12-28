@@ -46,9 +46,10 @@ const PAGES = {
 async function servePanel(route) {
   const [id, ...rest] = new URL(route.request().url()).pathname.slice(1).split('/');
   const file = rest.join('/');
-  const from = id === 'shared' ? root('panels/shared') : [...own, ...added].find((p) => p[0] === id)?.[1];
+  const from = ['shared', 'maker'].includes(id) ? root(`panels/${id}`) : [...own, ...added].find((p) => p[0] === id)?.[1];
   const path = file ? from && `${from}/${file}` : root('panels/shared/page.html');
-  const body = PAGES[id] && file === 'panel.js' ? PAGES[id] : path && existsSync(path) ? readFileSync(path) : null;
+  const made = file === 'panel.js' && (await route.request().frame().page().evaluate((id) => window.bench.made[id], id).catch(() => null));
+  const body = made || (PAGES[id] && file === 'panel.js') ? made || PAGES[id] : path && existsSync(path) ? readFileSync(path) : null;
   const type = { js: 'text/javascript', css: 'text/css', woff2: 'font/woff2' }[file.split('.').pop()] ?? 'text/html';
   await route.fulfill({ status: body === null ? 404 : 200, body: body ?? '', headers: { 'content-type': type, 'content-security-policy': POLICY, 'access-control-allow-origin': '*' } });
 }
@@ -66,7 +67,7 @@ function fake([panels, maps]) {
   const quiet = { text: '', readings: [], format: null, unclear: [], bad: 0, lost: 0, state: null };
   const fail = (o) => { throw { message: '', fix: null, diagnostics: [], output: '', missing: null, ...o }; };
   const b = (window.bench = {
-    calls: [], disk: {}, answer: true, send: null, broken: false, installed: true, lock: null, ui: null, panels, maps, crash: null, readOnly: false, ports: [
+    calls: [], made: {}, byHand: false, disk: {}, answer: true, send: null, broken: false, installed: true, lock: null, ui: null, panels, maps, crash: null, readOnly: false, ports: [
       { port: 'COM3', fqbn: 'arduino:avr:uno', name: 'Arduino Uno', simulated: false },
       { port: 'COM5', fqbn: null, name: 'USB Serial', simulated: false },
     ],
@@ -84,6 +85,13 @@ function fake([panels, maps]) {
     remember: ({ ui }) => { sessionStorage.ui = JSON.stringify(ui); },
     panels: () => b.panels, panel_stamp: () => b.stamp ?? 1, library_panels: () => (b.brings ? [['RadarKit', '/lib/RadarKit']] : []), add_panel: () => 'plot-example',
     allow_panel: ({ id, permission }) => { b.panels = b.panels.map((p) => (p.id === id ? { ...p, allowed: [permission] } : p)); },
+    save_module: ({ manifest, code, before }) => {
+      if (b.byHand && before !== null) return false;
+      b.made[manifest.id] = code;
+      const old = b.panels.find((p) => p.id === manifest.id);
+      b.panels = [...b.panels.filter((p) => p !== old), { ...manifest, built_in: false, allowed: old?.allowed ?? [], folder: '/x' }];
+      return true;
+    },
     remove_panel: ({ id }) => { b.panels = b.panels.filter((p) => p.id !== id); },
     all_boards: () => [['esp32:esp32:esp32c6', 'ESP32C6 Dev Module'], ['arduino:avr:mega', 'Arduino Mega'], ['rp2040:rp2040:rpipico', 'Raspberry Pi Pico'], ['esp8266:esp8266:nodemcuv2', 'NodeMCU 1.0'],
       ['teensy:avr:teensy41', 'Teensy 4.1'], ['STMicroelectronics:stm32:Nucleo_64', 'Nucleo-64'], ['arduino:avr:nano', 'Arduino Nano'], ['a:b:unheard', 'Unheard Of']], pinned: () => b.lock, pop_out: ({ query }) => { b.popped = query; },
@@ -181,7 +189,7 @@ const connected = (page) => page.waitForFunction(() => window.bench.send);
 /** What is inside a panel's frame. */
 const inside = (page, id) => page.frameLocator(`iframe[src*="/${id}/"]`);
 async function openPanel(page, name) {
-  await page.click('#tiles [aria-label=Panels]');
+  await page.click('#tiles [aria-label=Modules]');
   await page.locator('#list button', { hasText: name }).first().click();
 }
 const calls = (page, name) => page.evaluate((n) => window.bench.calls.filter((c) => c[0] === n).map((c) => c[1]), name);
@@ -382,6 +390,49 @@ await Promise.all([
     await page.waitForTimeout(300);
     assert.equal(await page.locator('.ask').count(), 0);
   }),
+  check('a module is made without code, drawn, changed and kept', async (page) => {
+    const chars = [];
+    page.on('dialog', () => chars.push('dialog'));
+    await page.click('#tiles [aria-label=Modules]');
+    await page.locator('#list button', { hasText: 'Create a new module' }).click();
+    await page.locator('.kinds').waitFor();
+    assert.ok(await page.locator('.name .key').isDisabled(), 'nothing to save yet');
+    await page.click('.chips >> text=Radar');
+    await inside(page, 'maker').locator('[role=status]', { hasText: 'Something is close' }).waitFor();
+    await page.waitForTimeout(2600);
+    await shot(page, 'creator');
+    // A sending piece is tried out in the preview without sending anything.
+    await page.locator('.kinds button', { hasText: 'Button' }).click();
+    await page.locator('.set label', { hasText: 'Label' }).locator('input').fill('<img src=x onerror=alert(1)>');
+    await page.locator('.set label', { hasText: 'Sends' }).locator('input').fill('beep');
+    await inside(page, 'maker').locator('button', { hasText: 'onerror' }).click();
+    await page.locator('.see', { hasText: 'Would send “beep”' }).waitFor();
+    assert.equal((await calls(page, 'send_serial')).length, 0);
+    await page.click('text=Save module');
+    await page.locator('section[aria-label=Radar] iframe.ready').waitFor();
+    const [saved] = await calls(page, 'save_module');
+    assert.equal(saved.manifest.id, 'radar-2', 'the built-in radar keeps its name');
+    assert.deepEqual([saved.fresh, saved.manifest.permissions], [true, ['send']]);
+    await page.click('#tiles [aria-label=Serial]');
+    await connected(page);
+    await stream(page, '({ angle: 90 + 80 * Math.sin(t / 900), distance: 15 })');
+    await inside(page, 'radar-2').locator('b', { hasText: '15 cm' }).waitFor();
+    // The finished module has to ask before it sends. The views are still sliding, which a click into a frame misses.
+    await page.waitForTimeout(900);
+    await inside(page, 'radar-2').locator('button', { hasText: 'onerror' }).click();
+    await page.locator('.ask', { hasText: 'send to your board' }).waitFor();
+    await page.locator('.ask button').last().click();
+    await page.click('#tiles [aria-label="Libraries and boards"]');
+    await page.click('.tools >> text=Modules');
+    await page.locator('.row', { hasText: 'Made with the module creator' }).locator('text=Change').click();
+    await page.evaluate(() => { bench.byHand = true; });
+    await page.fill('[aria-label="Name of the module"]', 'Sonar view');
+    await page.click('text=Save changes');
+    await answer(page, 'Replace it');
+    await page.locator('section[aria-label="Sonar view"]').waitFor();
+    assert.equal((await calls(page, 'save_module')).at(-1).manifest.version, '1.0.1');
+    assert.deepEqual(chars, []);
+  }),
   check('a panel cannot reach the app, the network or the page around it', async (page) => {
     await page.click('#tiles [aria-label=Serial]');
     await openPanel(page, 'escape');
@@ -562,7 +613,7 @@ await Promise.all([
     await page.locator('.row', { hasText: 'RadarKit' }).locator('text=Install').click();
     await page.locator('.ask', { hasText: 'does not list Arduino Uno' }).locator('text=Servo 1.3.0, replaces 1.2.2').waitFor();
     await answer(page, 'Install');
-    await says(page, 'It brings a panel.');
+    await says(page, 'It brings a module.');
     assert.equal((await calls(page, 'add_panel')).length, 0);
     await page.fill('.search', 'https://github.com/someone/lib.git');
     await page.locator('.row', { hasText: 'A library in a Git repository' }).locator('button').click();

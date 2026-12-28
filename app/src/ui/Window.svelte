@@ -11,6 +11,7 @@
   import CommandBar from './CommandBar.svelte';
   import Editor from './Editor.svelte';
   import Packages from './Packages.svelte';
+  import Creator from './Creator.svelte';
   import Panel from './Panel.svelte';
   import Settings from './Settings.svelte';
   import Sidebar from './Sidebar.svelte';
@@ -135,7 +136,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
   <div id="split" role="separator" aria-label="Resize the editor" aria-orientation="vertical" tabindex="0" onpointerdown={drag} onkeydown={nudge}></div>
   <div id="panel" bind:this={panel} inert={!app.space?.open}><Panel /></div>
-  {#if app.page}<div class="card scroll" id="page">{#if app.page === 'settings'}<Settings />{:else}<Packages />{/if}</div>{/if}
+  {#if app.page}<div class="card scroll" id="page">{#if app.page === 'settings'}<Settings />{:else if app.page === 'creator'}{#key app.making}<Creator />{/key}{:else}<Packages />{/if}</div>{/if}
 </main>
 <div id="ghost" bind:this={ghost} aria-hidden="true"><canvas class="dots" bind:this={dots}></canvas></div>
 <CommandBar />

@@ -388,6 +388,26 @@ fn write_panel(bench: App, id: String, name: String, code: String) -> Result<Pat
     Ok(panels::create(&bench.store, &parent, &id, &name, Some(&code))?)
 }
 
+/// Saves what the module creator made. False if the module's file was changed by hand and nothing was written.
+#[tauri::command(async)]
+fn save_module(
+    bench: App,
+    manifest: panels::Manifest,
+    code: String,
+    before: Option<String>,
+    fresh: bool,
+) -> Result<bool> {
+    let parent = bench.data().join("my-panels");
+    Ok(panels::save(
+        &bench.store,
+        &parent,
+        &manifest,
+        &code,
+        before.as_deref(),
+        fresh,
+    )?)
+}
+
 /// Where this program is, for the settings of an assistant.
 #[tauri::command]
 fn program_path() -> String {
@@ -484,6 +504,7 @@ pub fn run() {
             close_assistant,
             answer_assistant,
             write_panel,
+            save_module,
             program_path,
             decode_crash,
             memory,

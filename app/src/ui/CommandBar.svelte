@@ -13,7 +13,7 @@
   let list = $state<HTMLElement>();
 
   const ASK: Record<Bar, string> = {
-    commands: 'Run, open a tool or a sketch', boards: 'Choose a board', kinds: `What kind of board is this?`, builds: 'Go back to an earlier upload', panels: 'Open a panel',
+    commands: 'Run, open a tool or a sketch', boards: 'Choose a board', kinds: `What kind of board is this?`, builds: 'Go back to an earlier upload', panels: 'Open a module',
   };
 
   const items = $derived.by((): Item[] => {
@@ -33,9 +33,9 @@
       case 'panels':
         return [
           ...app.panels.map((p): Item => ({ label: p.name, icon: 'panels', hint: app.isShown(`ext:${p.id}`) ? 'Open' : '', run: () => app.show(`ext:${p.id}`) })),
-          { label: 'Add a panel from a zip', icon: 'plus', run: () => app.addPanel(false) },
-          { label: 'Add a panel from a folder', icon: 'folder', run: () => app.addPanel(true) },
-          { label: 'Create a new panel', icon: 'plus', run: () => app.createPanel() },
+          { label: 'Add a module from a zip', icon: 'plus', run: () => app.addPanel(false) },
+          { label: 'Add a module from a folder', icon: 'folder', run: () => app.addPanel(true) },
+          { label: 'Create a new module', icon: 'plus', run: () => app.makeModule() },
         ];
       default: {
         const views = Object.keys(VIEWS).filter((t) => t !== 'output' || app.output) as IconName[];
@@ -47,7 +47,8 @@
           { label: 'Verify only', icon: 'check', run: () => app.run('verify') },
           { label: 'Upload only', icon: 'run', run: () => app.run('upload') },
           ...views.map((t): Item => ({ label: `Open ${VIEWS[t]}`, icon: t, run: () => app.show(t) })),
-          { label: 'Open a panel', icon: 'panels', run: () => {}, next: 'panels' },
+          { label: 'Open a module', icon: 'panels', run: () => {}, next: 'panels' },
+          { label: 'Create a new module', icon: 'panels', run: () => app.makeModule() },
           ...others.map((o): Item => ({ label: `Open Serial of ${o.port} as well`, icon: 'serial', hint: o.name, run: () => app.show(`serial@${o.port}`) })),
           { label: 'Open a sketch', icon: 'folder', hint: 'Ctrl+O', run: () => app.openSketch() },
           { label: 'New sketch', icon: 'plus', hint: 'Ctrl+N', run: () => app.newSketch() },

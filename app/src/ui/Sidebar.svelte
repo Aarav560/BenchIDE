@@ -9,7 +9,7 @@
   let { run = $bindable() }: { run?: HTMLElement } = $props();
   const tiles = ['radar', 'plot', 'serial', 'pins'] as const;
   const more: [string, IconName, () => boolean, () => void][] = [
-    ['Panels', 'panels', () => !!space?.open && space.views.some((v) => v.startsWith('ext:')), () => (app.bar = 'panels')],
+    ['Modules', 'panels', () => !!space?.open && space.views.some((v) => v.startsWith('ext:')), () => (app.bar = 'panels')],
     ['Memory', 'memory', () => app.isShown('memory'), () => app.show('memory', true)],
     ['Libraries and boards', 'packages', () => app.page === 'packages', () => (app.page = app.page === 'packages' ? null : 'packages')],
     ['Settings', 'settings', () => app.page === 'settings', () => (app.page = app.page === 'settings' ? null : 'settings')],

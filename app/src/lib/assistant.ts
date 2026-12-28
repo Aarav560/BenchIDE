@@ -72,7 +72,7 @@ const tools: Record<string, (a: Record<string, unknown>) => unknown> = {
   create_panel: async ({ id, name, code }) => {
     const folder = await backend.writePanel(String(id), String(name), String(code));
     await app.refreshPanels();
-    app.say(`The assistant created the panel “${String(name).slice(0, 60)}”.`, { label: 'Open it', run: () => app.show(`ext:${id}`) });
+    app.say(`The assistant created the module “${String(name).slice(0, 60)}”.`, { label: 'Open it', run: () => app.show(`ext:${id}`) });
     return `Created in ${folder}. The user can open it in the app. Edit panel.js there; an open panel reloads by itself.`;
   },
 };

@@ -92,7 +92,7 @@
   <section>
     <h2>AI assistant</h2>
     <label>Let an assistant on this computer use BenchIDE<input type="checkbox" checked={app.prefs.assistant} onchange={(e) => app.setPreferences({ assistant: e.currentTarget.checked })} /></label>
-    <p>It can read the open sketch, the errors and the serial data, compile, and create panels. Uploading, sending to the board and installing libraries ask you here first.</p>
+    <p>It can read the open sketch, the errors and the serial data, compile, and create modules. Uploading, sending to the board and installing libraries ask you here first.</p>
     {#if app.prefs.assistant}
       <p>For Claude Code, run this once:</p>
       <code>{claude}<button class="key" onclick={() => copy(claude)}>{copied === claude ? 'Copied' : 'Copy'}</button></code>

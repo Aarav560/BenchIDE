@@ -18,6 +18,9 @@ use crate::settings::{Added, Store};
 static BUILT_IN: Dir = include_dir!("$CARGO_MANIFEST_DIR/../panels");
 /// The page, the look and the API that every panel uses.
 const SHARED: &str = "shared";
+/// The preview of the module creator. It is served like a panel but not offered as one.
+#[cfg(test)]
+const MAKER: &str = "maker";
 const MANIFEST: &str = "panel.json";
 const MOST_FILES: usize = 500;
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
@@ -44,6 +47,9 @@ pub struct Manifest {
     /// `send` to send to the board, `map` to load map tiles.
     #[serde(default)]
     pub permissions: Vec<String>,
+    /// What a module made in the module creator is put together from, so that it can be opened there again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,7 +100,7 @@ fn parse(bytes: &[u8]) -> Result<Manifest, String> {
     }
     if BUILT_IN.get_dir(&manifest.id).is_some() || ["radar", "plot", "serial"].contains(&manifest.id.as_str()) {
         return Err(format!(
-            "{MANIFEST}: a panel called “{}” comes with the app.",
+            "{MANIFEST}: a module called “{}” comes with the app.",
             manifest.id
         ));
     }
@@ -185,7 +191,7 @@ fn unpack(bytes: &[u8], data: &Path) -> Result<PathBuf, String> {
     let id = parse(&files[&root.join(MANIFEST)])?.id;
     let folder = data.join("panels").join(&id);
     let fresh = data.join("panels").join(format!("{id}.new"));
-    let failed = |e: std::io::Error| format!("The panel could not be unpacked: {e}");
+    let failed = |e: std::io::Error| format!("The module could not be unpacked: {e}");
     let _ = fs::remove_dir_all(&fresh);
     for (name, content) in &files {
         if let Ok(name) = name.strip_prefix(&root) {
@@ -238,12 +244,52 @@ pub fn create(store: &Store, parent: &Path, id: &str, name: &str, code: Option<&
     (manifest.id, manifest.name) = (id.into(), name.into());
     let manifest = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
     parse(&manifest)?;
-    let failed = |e: std::io::Error| format!("The panel could not be created: {e}");
+    let failed = |e: std::io::Error| format!("The module could not be created: {e}");
     fs::create_dir_all(&folder).map_err(failed)?;
     fs::write(folder.join(MANIFEST), manifest).map_err(failed)?;
     fs::write(folder.join("panel.js"), code.unwrap_or_else(|| template("panel.js"))).map_err(failed)?;
     add(store, parent, &folder)?;
     Ok(folder)
+}
+
+/// Saves what the module creator made: a new panel in `parent`, or a new state of the one called `manifest.id`.
+/// `before` is the code that the creator last wrote. If the file holds something else, somebody changed it by hand:
+/// then nothing is written and the answer is `false`. Without `before` it is replaced, and kept as panel.before.js.
+pub fn save(
+    store: &Store,
+    parent: &Path,
+    manifest: &Manifest,
+    code: &str,
+    before: Option<&str>,
+    fresh: bool,
+) -> Result<bool, String> {
+    let bytes = serde_json::to_vec_pretty(manifest).map_err(|e| e.to_string())?;
+    parse(&bytes)?;
+    let failed = |e: std::io::Error| format!("The module could not be saved: {e}");
+    if fresh {
+        let folder = parent.join(&manifest.id);
+        if folder.exists() {
+            return Err(format!("There is already something called {} here.", manifest.id));
+        }
+        fs::create_dir_all(&folder).map_err(failed)?;
+        fs::write(folder.join("panel.js"), code).map_err(failed)?;
+        fs::write(folder.join(MANIFEST), bytes).map_err(failed)?;
+        add(store, parent, &folder)?;
+        return Ok(true);
+    }
+    let Some(folder) = store.get().panels.get(&manifest.id).map(|p| p.folder.clone()) else {
+        return Err("This module is no longer installed.".into());
+    };
+    let now = fs::read(folder.join("panel.js")).unwrap_or_default();
+    if now != code.as_bytes() && before.map(str::as_bytes) != Some(&now[..]) {
+        if before.is_some() {
+            return Ok(false);
+        }
+        fs::write(folder.join("panel.before.js"), now).map_err(failed)?;
+    }
+    fs::write(folder.join(MANIFEST), bytes).map_err(failed)?;
+    fs::write(folder.join("panel.js"), code).map_err(failed)?;
+    Ok(true)
 }
 
 /// Changes whenever a file of the panel does. The window looks at it to reload a panel that is being written.
@@ -376,7 +422,11 @@ mod tests {
     fn built_in_panels_are_complete() {
         let (_, store) = setup("built-in");
         let all = list(&store);
-        for dir in BUILT_IN.dirs().filter(|d| d.path() != Path::new(SHARED)) {
+        assert_eq!(serve(&store, "/maker/panel.js").status(), 200);
+        for dir in BUILT_IN
+            .dirs()
+            .filter(|d| ![SHARED, MAKER].map(Path::new).contains(&d.path()))
+        {
             let id = dir.path().to_str().unwrap();
             assert!(all.iter().any(|p| p.manifest.id == id), "{id}: broken manifest");
             assert_eq!(serve(&store, &format!("/{id}/panel.js")).status(), 200, "{id}");
@@ -389,6 +439,45 @@ mod tests {
                 .contains("connect-src 'none'")
         );
         assert_eq!(serve(&store, "/shared/panel.js").status(), 200);
+    }
+
+    #[test]
+    fn a_made_module_is_saved_again_but_not_over_changes_by_hand() {
+        let (data, store) = setup("made");
+        let mut made: Manifest = serde_json::from_str(
+            r#"{"id":"mine","name":"Mine","version":"1.0.0","permissions":["send"],"pieces":[{"kind":"button"}]}"#,
+        )
+        .unwrap();
+        assert!(save(&store, &data, &made, "one", None, true).unwrap());
+        assert!(
+            save(&store, &data, &made, "one", None, true).is_err(),
+            "never over a folder"
+        );
+        allow(&store, "mine", "send").unwrap();
+        made.name = "Better".into();
+        assert!(save(&store, &data, &made, "two", Some("one"), false).unwrap());
+        let panel = list(&store).pop().unwrap();
+        assert_eq!(
+            (panel.manifest.name.as_str(), panel.manifest.pieces.len()),
+            ("Better", 1)
+        );
+        let folder = panel.folder.unwrap();
+        assert!(!folder.join("panel.before.js").exists());
+
+        fs::write(folder.join("panel.js"), "by hand").unwrap();
+        assert!(!save(&store, &data, &made, "three", Some("two"), false).unwrap());
+        assert_eq!(fs::read(folder.join("panel.js")).unwrap(), b"by hand");
+        assert!(save(&store, &data, &made, "three", None, false).unwrap());
+        assert_eq!(fs::read(folder.join("panel.js")).unwrap(), b"three");
+        assert_eq!(fs::read(folder.join("panel.before.js")).unwrap(), b"by hand");
+
+        made.id = "maker".into();
+        assert!(
+            save(&store, &data, &made, "x", None, true).is_err(),
+            "names of the app are taken"
+        );
+        made.id = "../x".into();
+        assert!(save(&store, &data, &made, "x", None, true).is_err());
     }
 
     #[test]

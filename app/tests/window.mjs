@@ -121,7 +121,7 @@ try {
   });
 
   await check('a panel runs in its frame, draws, and cannot reach the app', async () => {
-    await click('#tiles [aria-label=Panels]');
+    await click('#tiles [aria-label=Modules]');
     await until(() => has('#list button'), 'the list');
     await js('[...document.querySelectorAll("#list button")].find((b) => b.innerText.includes("Table")).click()');
     await until(() => has('iframe.ready'), 'the panel');

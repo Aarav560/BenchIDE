@@ -26,7 +26,7 @@
     <pre class="scroll">{app.output || 'The last build had nothing to say.'}</pre>
   {:else}
     <div class="head"><span class="title">{app.title(view)}</span>{@render controls()}</div>
-    <p>This panel is no longer installed. You can add it again under Libraries and boards.</p>
+    <p>This module is no longer installed. You can add it again under Libraries and boards.</p>
   {/if}
 </div>
 

@@ -6,7 +6,7 @@
   import Icon from './Icon.svelte';
 
   type Kind = 'libraries' | 'boards' | 'examples' | 'panels';
-  const KINDS: [Kind, string][] = [['libraries', 'Libraries'], ['boards', 'Boards'], ['examples', 'Examples'], ['panels', 'Panels']];
+  const KINDS: [Kind, string][] = [['libraries', 'Libraries'], ['boards', 'Boards'], ['examples', 'Examples'], ['panels', 'Modules']];
   let kind = $state<Kind>('libraries');
   let words = $state('');
   let found = $state.raw<Package[]>([]);
@@ -85,7 +85,7 @@
     if (kind === 'boards') return app.say(`${p.name} is installed. Its boards can be chosen now, and Pins shows a map of each.`, { label: 'Choose a board', run: () => (app.bar = 'boards') });
     if (kind !== 'libraries') return;
     const panel = (await backend.libraryPanels().catch(() => [])).find(([name]) => name === p.name || name === p.id);
-    if (panel) app.say(`${p.name} is installed. It brings a panel.`, { label: 'Add the panel', run: () => void app.addPanelFrom(panel[1]) });
+    if (panel) app.say(`${p.name} is installed. It brings a module.`, { label: 'Add the module', run: () => void app.addPanelFrom(panel[1]) });
   }
   async function remove(p: Package) {
     const yes = await app.ask({ title: `Remove ${p.name}?`, text: kind === 'boards' ? 'Sketches for these boards can no longer be compiled.' : 'Sketches that use this library can no longer be compiled.', choices: ['Remove', 'Cancel'] });
@@ -126,11 +126,11 @@
   {/if}
 </div>
 
-<input class="search" bind:this={input} bind:value={words} type="search" placeholder={`Search ${kind}${kind === 'libraries' ? ', or paste a Git link' : kind === 'boards' ? ', or paste the address of a list' : ''}`} aria-label="Search" autocomplete="off" spellcheck="false" />
+<input class="search" bind:this={input} bind:value={words} type="search" placeholder={`Search ${kind === 'panels' ? 'modules' : kind}${kind === 'libraries' ? ', or paste a Git link' : kind === 'boards' ? ', or paste the address of a list' : ''}`} aria-label="Search" autocomplete="off" spellcheck="false" />
 <div class="tools">
   <div role="group" aria-label="What to look for">{#each KINDS as [id, name] (id)}<button class="key" aria-pressed={kind === id} onclick={() => (kind = id)}>{name}</button>{/each}</div>
   {#if kind === 'libraries'}<button class="key" disabled={busy} onclick={() => pick(false)}>From a zip</button><button class="key" disabled={busy} onclick={() => pick(true)}>From a folder</button>
-  {:else if kind === 'panels'}<button class="key" onclick={() => app.addPanel(false)}>From a zip</button><button class="key" onclick={() => app.addPanel(true)}>From a folder</button><button class="key" onclick={() => app.createPanel()}>New panel</button>{/if}
+  {:else if kind === 'panels'}<button class="key" onclick={() => app.addPanel(false)}>From a zip</button><button class="key" onclick={() => app.addPanel(true)}>From a folder</button><button class="key" onclick={() => app.makeModule()}>New module</button>{/if}
   {#if kind === 'libraries' || kind === 'boards'}<button class="key" disabled={busy} title="Look for new versions" onclick={refresh}>Refresh</button>{/if}
 </div>
 
@@ -141,10 +141,10 @@
   {#each shownPanels as p (p.id)}
     <div class="row"><div><b>{p.name}</b><p>{p.about}</p>
       {#if !p.built_in}<p class="dim">{p.folder} {p.permissions.length ? `Asks for: ${p.permissions.map((x) => ({ send: 'sending to the board', map: 'loading maps' })[x] ?? x).join(', ')}.` : ''}</p>{/if}</div>
-      <button class="key" onclick={() => app.show(`ext:${p.id}`)}>Open</button>{#if !p.built_in}<button class="key" onclick={() => app.removePanel(p.id)}>Remove</button>{/if}</div>
+      <button class="key" onclick={() => app.show(`ext:${p.id}`)}>Open</button>{#if !p.built_in}{#if p.pieces?.length}<button class="key" onclick={() => app.makeModule(p)}>Change</button>{/if}<button class="key" onclick={() => app.removePanel(p.id)}>Remove</button>{/if}</div>
   {/each}
   {#each brought.filter(([name]) => has(name)) as [name, folder] (folder)}
-    <div class="row"><div><b>{name}</b><p>This library brings a panel. It runs only if you add it.</p></div><button class="key" onclick={() => app.addPanelFrom(folder)}>Add</button></div>
+    <div class="row"><div><b>{name}</b><p>This library brings a module. It runs only if you add it.</p></div><button class="key" onclick={() => app.addPanelFrom(folder)}>Add</button></div>
   {/each}
 {:else if kind === 'examples'}
   {#each groups as [library, list] (library)}

@@ -9,7 +9,8 @@
   import type { Wire } from '../lib/wire.svelte';
   import Fields from './Fields.svelte';
 
-  let { panel, wire, controls }: { panel: PanelInfo; wire: Wire; controls: Snippet } = $props();
+  /** In the module creator there is no title, and what the panel would send is only shown. */
+  let { panel, wire, controls, sends }: { panel: PanelInfo; wire: Wire; controls?: Snippet; sends?: (text: string) => void } = $props();
   const PING = 1000;
   /** A panel that does not answer for this long hangs in a loop and is taken down. */
   const PATIENCE = 4000;
@@ -48,6 +49,7 @@
     heard = performance.now();
     if (m.do === 'ready') ready = true;
     else if (m.do === 'error') trouble = String(m.text).slice(0, 300);
+    else if (m.do === 'send' && sends) sends(String(m.text).slice(0, 200));
     else if (m.do === 'send') {
       sent = sent.filter((t) => t > heard - 1000);
       if (sent.push(heard) <= MOST) void app.panelSend(panel.id, wire.port, String(m.text));
@@ -137,12 +139,12 @@
 
 <svelte:window onmessage={hear} />
 
-<div class="head">
+{#if controls}<div class="head">
   <span class="title">{panel.name}</span>
   <Fields {kind} inputs={panel.inputs} names={wire.fields} {found} settings={panel.settings} />
   {@render controls()}
-</div>
-<div class="page">
+</div>{/if}
+<div class={['page', { bare: !controls }]}>
   {#if dead}
     <div class="note"><p>“{panel.name}” stopped answering and was closed.</p><button class="key" onclick={restart}>Start it again</button></div>
   {:else}
@@ -151,12 +153,13 @@
 </div>
 {#if trouble && !dead}
   <button class="trouble" title="Close" onclick={() => (trouble = '')}>{trouble}</button>
-{:else if missing.length && wire.fields.length && !dead}
+{:else if controls && missing.length && wire.fields.length && !dead}
   <p class="trouble">Which value is {missing.map((i) => i.name.toLowerCase()).join(' and ')}? Choose it with the button above.</p>
 {/if}
 
 <style>
   .page { position: absolute; inset: 54px 0 0; }
+  .page.bare { inset: 16px 0 0; }
   iframe { width: 100%; height: 100%; border: 0; display: block; background: transparent; opacity: 0; transition: opacity .2s; color-scheme: inherit; }
   iframe.ready { opacity: 1; }
   .note { height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 20px; text-align: center; color: var(--soft); }

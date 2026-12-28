@@ -45,7 +45,7 @@ export type Value = string | number | boolean;
 export interface PanelInfo {
   id: string; name: string; version: string; about: string;
   inputs: PanelInput[]; settings: { id: string; name: string; value: Value }[]; permissions: string[];
-  built_in: boolean; allowed: string[]; folder: string | null;
+  built_in: boolean; allowed: string[]; folder: string | null; pieces?: unknown[];
 }
 export interface Frame { address: number; function: string; file: string; line: number }
 export interface Crash { reason: string; meaning: string; frames: Frame[]; same_program: boolean | null; partial: boolean }
@@ -118,6 +118,7 @@ export const backend = {
   removePanel: (id: string) => invoke<void>('remove_panel', { id }),
   createPanel: (path: string) => invoke<string>('create_panel', { path }),
   writePanel: (id: string, name: string, code: string) => invoke<string>('write_panel', { id, name, code }),
+  saveModule: (manifest: unknown, code: string, before: string | null, fresh: boolean) => invoke<boolean>('save_module', { manifest, code, before, fresh }),
   allowPanel: (id: string, permission: string) => invoke<void>('allow_panel', { id, permission }),
   panelStamp: (id: string) => invoke<number>('panel_stamp', { id }),
   libraryPanels: () => invoke<[library: string, folder: string][]>('library_panels'),

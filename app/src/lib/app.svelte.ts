@@ -78,7 +78,9 @@ class App {
   output = $state('');
   bar = $state<Bar | null>(null);
   /** Covers the editor and the views. */
-  page = $state<'packages' | 'settings' | null>(null);
+  page = $state<'packages' | 'settings' | 'creator' | null>(null);
+  /** The module that is open in the module creator, or null for a new one. */
+  making = $state.raw<PanelInfo | null>(null);
   questions = $state.raw<Question[]>([]);
   /** The versions the project asks for. */
   lock = $state.raw<Lock | null>(null);
@@ -605,16 +607,21 @@ class App {
 
   addPanelFrom = (path: string) => this.pickPanel(() => backend.addPanel(path));
   async addPanel(folder: boolean) {
-    const path = await open(folder ? { title: 'Add a panel from its folder', directory: true } : { title: 'Add a panel', filters: [{ name: 'Panel', extensions: ['zip'] }] });
+    const path = await open(folder ? { title: 'Add a module from its folder', directory: true } : { title: 'Add a module', filters: [{ name: 'Module', extensions: ['zip'] }] });
     if (path) await this.addPanelFrom(path);
   }
 
+  makeModule(panel: PanelInfo | null = null) {
+    this.making = panel;
+    this.page = 'creator';
+  }
+
   async createPanel() {
-    const path = await save({ title: 'New panel', defaultPath: 'my-panel' });
+    const path = await save({ title: 'New module', defaultPath: 'my-module' });
     if (!path) return;
     await this.pickPanel(async () => {
       const folder = await backend.createPanel(path);
-      this.say(`Your panel is in ${folder}. Edit panel.js in any editor; the panel here reloads when you save.`);
+      this.say(`Your module is in ${folder}. Edit panel.js in any editor; the module here reloads when you save.`);
       return folder.split(/[\\/]/).pop()!;
     });
   }
@@ -640,7 +647,7 @@ class App {
     let answer = this.asking.get(key);
     if (!answer) {
       answer = this.ask(permission === 'send'
-        ? { title: `Let “${panel.name}” send to your board?`, text: 'It can then send any text to the board that its view shows. You can take this back by removing the panel.', choices: ['Allow', 'Refuse'] }
+        ? { title: `Let “${panel.name}” send to your board?`, text: 'It can then send any text to the board that its view shows. You can take this back by removing the module.', choices: ['Allow', 'Refuse'] }
         : { title: `Let “${panel.name}” load maps?`, text: 'Map images come from openstreetmap.org, which then learns roughly where the shown place is. They are kept on this computer.', choices: ['Allow', 'Refuse'] },
       ).then(async (choice) => {
         if (choice !== 'Allow') return false; // asked again only after the panel is reopened
@@ -670,7 +677,7 @@ class App {
   async panelTile(id: string, z: number, x: number, y: number): Promise<ArrayBuffer> {
     if (this.remote) return this.remote('panelTile', id, z, x, y) as Promise<ArrayBuffer>;
     const panel = this.panels.find((p) => p.id === id);
-    if (!panel || !(await this.allowed(panel, 'map'))) throw new Error('Maps are not allowed for this panel.');
+    if (!panel || !(await this.allowed(panel, 'map'))) throw new Error('Maps are not allowed for this module.');
     return backend.tile(z, x, y).catch((e) => { throw new Error(problem(e).message); });
   }
 
