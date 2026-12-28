@@ -165,18 +165,21 @@ impl BuildService {
             .into_inner()
             .instance;
         let instance = instance.ok_or_else(|| BuildError::NotStarted("it gave no instance".into()))?;
-        let mut folders = bench_engine::Folders::find();
-        if let (Some(folders), Some(text)) = (&mut folders, config.and_then(|c| std::fs::read_to_string(c).ok())) {
-            folders.configure(&text);
-        }
         let mut service = BuildService {
-            folders,
+            folders: None,
             client,
             instance,
             port,
             problems: Vec::new(),
             _daemon: daemon,
         };
+        // Asked, not worked out: both must build with the same libraries.
+        if let (Some(data), Some(user)) = (
+            service.folder_setting("directories.data").await,
+            service.folder_setting("directories.user").await,
+        ) {
+            service.folders = Some(bench_engine::Folders { data, user });
+        }
         service.reload().await?;
         Ok(service)
     }
@@ -208,6 +211,7 @@ impl BuildService {
             client: self.client.clone(),
             instance: self.instance,
             folders: self.folders.clone(),
+            cache: None,
         }
     }
 
@@ -227,6 +231,16 @@ impl BuildService {
         }
         let all = serde_json::to_string(&all).map_err(|e| BuildError::Other(e.to_string()))?;
         self.set(KEY, &all).await
+    }
+
+    async fn folder_setting(&mut self, key: &str) -> Option<PathBuf> {
+        let request = pb::SettingsGetValueRequest {
+            key: key.into(),
+            value_format: "json".into(),
+        };
+        let value = self.client.settings_get_value(request).await.ok()?.into_inner();
+        let folder: String = serde_json::from_str(&value.encoded_value).ok()?;
+        (!folder.is_empty()).then(|| folder.into())
     }
 
     /// Changes a setting of this run, given as JSON.
@@ -260,9 +274,17 @@ pub struct Compiler {
     instance: pb::Instance,
     /// Where our own engine finds boards and libraries. Without it, `arduino-cli` builds.
     folders: Option<bench_engine::Folders>,
+    cache: Option<PathBuf>,
 }
 
 impl Compiler {
+    /// Keeps compiled files somewhere else than usual.
+    #[must_use]
+    pub fn with_cache(mut self, cache: PathBuf) -> Self {
+        self.cache = Some(cache);
+        self
+    }
+
     /// Leaves the building to `arduino-cli`.
     #[must_use]
     pub fn with_cli(mut self) -> Self {
@@ -276,7 +298,7 @@ impl Compiler {
     /// a board package may use something that we do not know.
     pub async fn compile(&mut self, job: &Job, mut on_percent: impl FnMut(f32)) -> Result<Built, BuildError> {
         if let Some(folders) = self.folders.clone() {
-            match own::compile(folders, job, &mut on_percent).await {
+            match own::compile(folders, self.cache.clone(), job, &mut on_percent).await {
                 Err(BuildError::Other(reason)) => {
                     let mut built = self.compile_with_cli(job, on_percent).await?;
                     built.fallback = Some(reason);

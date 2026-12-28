@@ -19,16 +19,20 @@ impl Folders {
     /// The usual places, unless the user's `arduino-cli.yaml` or the environment names others.
     pub fn find() -> Option<Folders> {
         let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let home = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-        let data = var("ARDUINO_DIRECTORIES_DATA").unwrap_or(match std::env::consts::OS {
-            "windows" => var("LOCALAPPDATA")?.join("Arduino15"),
-            "macos" => home.join("Library/Arduino15"),
-            _ => home.join(".arduino15"),
-        });
+        let data = var("ARDUINO_DIRECTORIES_DATA").or_else(|| {
+            if cfg!(windows) {
+                Some(dirs::data_local_dir()?.join("Arduino15"))
+            } else if cfg!(target_os = "macos") {
+                Some(dirs::home_dir()?.join("Library/Arduino15"))
+            } else {
+                Some(dirs::home_dir()?.join(".arduino15"))
+            }
+        })?;
+        // The system knows where this is: OneDrive likes to move it.
         let documents = if cfg!(any(windows, target_os = "macos")) {
-            home.join("Documents")
+            dirs::document_dir()?
         } else {
-            home
+            dirs::home_dir()?
         };
         let mut folders = Folders {
             data: data.clone(),

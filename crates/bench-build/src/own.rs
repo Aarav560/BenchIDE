@@ -18,10 +18,12 @@ impl Drop for Stop {
 
 pub(crate) async fn compile(
     folders: bench_engine::Folders,
+    cache: Option<std::path::PathBuf>,
     job: &Job,
     on_percent: &mut impl FnMut(f32),
 ) -> Result<Built, BuildError> {
-    let cache = bench_engine::cache().ok_or_else(|| BuildError::Other("There is no folder for the build.".into()))?;
+    let cache = cache.or_else(bench_engine::cache);
+    let cache = cache.ok_or_else(|| BuildError::Other("There is no folder for the build.".into()))?;
     let work = bench_engine::Job {
         sketch: job.sketch.clone(),
         fqbn: job.fqbn.clone(),

@@ -294,8 +294,8 @@ mod tests {
         let sketch = Sketch::read(&folder, &HashMap::from([("a.ino".into(), "int a;".into())])).unwrap();
         let merged = sketch
             .merged(&[])
-            .replace(&*folder.to_string_lossy(), "")
-            .replace('\\', "/");
+            .replace("\\\\", "/")
+            .replace(&folder.to_string_lossy().replace('\\', "/"), "");
         assert_eq!(
             merged.replace("//", "/"),
             "#include <Arduino.h>\n#line 1 \"/a.ino\"\nint a;\n#line 1 \"/B.ino\"\nint b;\n#line 1 \"/c.ino\"\nint c;\n"

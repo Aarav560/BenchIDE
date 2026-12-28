@@ -241,6 +241,7 @@ impl BuildService {
                 client,
                 instance,
                 folders: None,
+                cache: None,
             })
         } else {
             Err(BuildError::Other(format!(

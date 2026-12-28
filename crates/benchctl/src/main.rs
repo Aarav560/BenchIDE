@@ -159,6 +159,9 @@ async fn ours(compiler: &mut Compiler, board: &str, sketch: &Path) -> Result<(Du
     };
     let began = Instant::now();
     let built = compiler.compile(&job, |_| ()).await?;
+    if let Some(reason) = built.fallback {
+        return Err(format!("Our own engine did not build it: {reason}").into());
+    }
     let image = Image::read(
         board,
         sketch,
@@ -214,7 +217,7 @@ async fn compile(o: Options) -> Result<()> {
         began.elapsed().as_secs_f32()
     );
     println!("| Sketch | Case | BenchIDE median | slowest | arduino-cli median | slowest |\n|---|---|---|---|---|---|");
-    let mut compiler = service.compiler();
+    let mut compiler = service.compiler().with_cache(a.folder.join("cache"));
     for (name, text) in sketches(&o.board) {
         if o.only.as_deref().is_some_and(|only| only != name) {
             continue;

@@ -24,6 +24,29 @@ npx tauri dev
 
 An earlier build, by the owner: the window and the simulated board work. Everything added since then has only run on Linux and in Chromium.
 
+## Replacing `arduino-cli`
+
+| Stage | State |
+|---|---|
+| 1. Building sketches | Done. `arduino-cli` steps in if a package needs something we do not know |
+| 2. Boards and libraries: lists, search, download, install, remove | Not started |
+| 3. Pinned projects | Not started |
+| 4. Uploads with programmers, bootloaders and other boards | Not started |
+| 5. Code suggestions without Arduino's language server | Not started |
+| 6. Leaving `arduino-cli` out of the installer | After all of these |
+
+Stage 1 was compared program by program, byte for byte. For the ESP32, the hash of the debug file and the checksums over it are left out of the comparison: they hold folder names, and differ between two runs of `arduino-cli` too.
+
+| Board | The same | Different | Fail in both |
+|---|---|---|---|
+| Uno, Mega 1280, Leonardo | 63 | 0 | 0 |
+| ATmega328 with MiniCore | 13 | 0 | 0 |
+| Nano Every (megaAVR) | 13 | 0 | 0 |
+| ESP32 and ESP32-S3 | 21 | 0 | 8 |
+| ESP8266 (NodeMCU) | 11 | 0 | 2 |
+
+The sketches are the app's own and the examples of each package. Those that fail in both need another chip, a menu choice or a library that is not there. Arduino's Windows compiler, under Wine, made the same programs as on Linux for six Uno sketches. Boards with an ARM chip were not tried: their packages could not be downloaded here.
+
 ## Tested here
 
 | Part | How |
@@ -31,7 +54,7 @@ An earlier build, by the owner: the window and the simulated board work. Everyth
 | The window | The real app on Linux (`app/tests/window.mjs`), and Chromium with a scripted backend (`app/tests/flows.mjs`) |
 | 60 frames a second with radar, plot and Serial live while typing | Measured in Chromium, which WebView2 is built on: median and 95% 16.7 ms |
 | Completion, parameter hints, formatting | The real language server in the real window |
-| Compiling, exporting | Real compilers |
+| Compiling, exporting | Real compilers, and our engine's own tests for the Uno (also as a Windows program under Wine) and the ESP32 |
 | Pinned projects build without the internet | Real compiler, with the network cut off |
 | Panels cannot reach the app, the network or the page; an endless loop is stopped | A hostile panel, in Chromium. In the real Linux window, without the loop |
 | Pin maps | Read from 57 real board packages: 886 of 919 boards. The drawn boards are checked pin by pin against their packages |

@@ -95,10 +95,12 @@ async fn compiles_and_places_errors() {
     assert_ne!(built.folder, theirs.folder);
     assert_eq!(built.sections, theirs.sections);
     assert_eq!(built.lock, theirs.lock);
-    assert_eq!(
-        built.properties.upload_arguments(),
-        theirs.properties.upload_arguments()
-    );
+    // Only the folder differs.
+    let upload = |b: &bench_build::Built| {
+        let all = b.properties.upload_arguments().unwrap();
+        all.replace(&*b.folder.to_string_lossy(), "")
+    };
+    assert_eq!(upload(&built), upload(&theirs));
 
     // The editor's text wins over the file, and the error is where the mistake is.
     let mut broken = job.clone();
