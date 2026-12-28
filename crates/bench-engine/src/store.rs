@@ -682,6 +682,7 @@ impl Store {
     /// Installs board support and its tools; `id` is a platform such as `arduino:avr`. An empty version means the
     /// newest. Older versions go afterwards.
     pub fn install_platform(&self, id: &str, version: &str, on_step: &mut dyn FnMut(Step)) -> Result<(), Error> {
+        let _alone = alone(&self.at.data)?;
         let (package, architecture) = halves(id)?;
         let hardware = self
             .at
@@ -779,6 +780,7 @@ impl Store {
     }
 
     pub fn remove_platform(&self, id: &str) -> Result<(), Error> {
+        let _alone = alone(&self.at.data)?;
         let (package, architecture) = halves(id)?;
         let folder = self
             .at
@@ -822,6 +824,7 @@ impl Store {
 
     /// Installs a library and what it depends on. An empty version means the newest.
     pub fn install_library(&self, name: &str, version: &str, on_step: &mut dyn FnMut(Step)) -> Result<(), Error> {
+        let _alone = alone(&self.at.data)?;
         let shelf = self.shelf()?;
         let mine = self.own();
         let staging = self.downloads.join("libraries");
@@ -902,6 +905,7 @@ impl Store {
         cache: &Path,
         on_step: &mut dyn FnMut(Step),
     ) -> Result<Folders, Error> {
+        let _alone = alone(&cache.join("pinned"))?;
         let profile = Profile::named(sketch, name)?;
         let data = cache.join("pinned");
         let mut pins = Pins::default();
@@ -991,6 +995,7 @@ impl Store {
     }
 
     pub fn remove_library(&self, name: &str) -> Result<(), Error> {
+        let _alone = alone(&self.at.data)?;
         let found: Vec<Library> = self.own().into_iter().filter(|l| l.name == name).collect();
         if found.is_empty() {
             return Err(Error::Other(format!("The library {name} is not installed.")));
@@ -1005,6 +1010,7 @@ impl Store {
     /// Installs a library from a `.zip` file or a Git address. Nobody has looked at such a library; the app asks the
     /// user before it calls this.
     pub fn install_from(&self, source: &str) -> Result<(), Error> {
+        let _alone = alone(&self.at.data)?;
         let tmp = self.at.data.join("tmp");
         fs::create_dir_all(&tmp)?;
         let new = tmp.join(format!("from-{}", std::process::id()));
@@ -1033,6 +1039,14 @@ impl Store {
         let _ = fs::remove_dir_all(&new);
         result
     }
+}
+
+/// Two of our programs may install something, but not at once: they could share a tool. Lasts as long as the file.
+fn alone(data: &Path) -> Result<fs::File, Error> {
+    fs::create_dir_all(data.join("tmp"))?;
+    let lock = fs::File::create(data.join("tmp/benchide.lock"))?;
+    lock.lock()?;
+    Ok(lock)
 }
 
 /// The folder of a tool.

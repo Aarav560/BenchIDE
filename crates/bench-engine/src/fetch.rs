@@ -40,6 +40,16 @@ fn failed(url: &str, e: &impl std::fmt::Display) -> Error {
     Error::Other(format!("{url} could not be downloaded: {e}"))
 }
 
+/// Some lists still give addresses without encryption, though their servers have it.
+fn open_url(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body>, Error> {
+    if let Some(rest) = url.strip_prefix("http://")
+        && let Ok(answer) = agent.get(format!("https://{rest}")).call()
+    {
+        return Ok(answer);
+    }
+    agent.get(url).call().map_err(|e| failed(url, &e))
+}
+
 /// Downloads a small file into memory.
 pub(crate) fn text(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, Error> {
     let mut answer = agent.get(url).call().map_err(|e| failed(url, &e))?;
@@ -72,7 +82,7 @@ pub(crate) fn file(
         return Ok(to);
     }
     fs::create_dir_all(folder)?;
-    let mut answer = agent.get(&remote.url).call().map_err(|e| failed(&remote.url, &e))?;
+    let mut answer = open_url(agent, &remote.url)?;
     let part = folder.join(format!("{}.{}.part", remote.file, std::process::id()));
     let mut save = || -> Result<String, Error> {
         let mut out = fs::File::create(&part)?;

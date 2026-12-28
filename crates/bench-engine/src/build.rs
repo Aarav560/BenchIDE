@@ -758,15 +758,18 @@ impl Build<'_> {
         let units = units(&core);
         let archive = to.join("core.a");
         fs::create_dir_all(&to)?;
-        // The names of this sketch and its folder are in the command, but not in the result.
+        // The names of this sketch and its folder are in the command, but not in the result. Except where they are
+        // given to the code itself: the Uno R4 prints them when it crashes. Such a core is for one sketch.
         let mut parts = Vec::new();
         for extension in ["c", "cpp", "S"] {
             let command = split(&self.recipe(extension, &includes).unwrap_or_default());
             parts.extend(command.iter().map(|a| {
-                let text = self
-                    .with_contents(a)
-                    .replace(self.properties.text("build.path"), "{build}");
-                text.replace(self.properties.text("build.source.path"), "{sketch}")
+                if a.starts_with("-D") {
+                    return a.clone();
+                }
+                self.with_contents(a)
+                    .replace(self.properties.text("build.path"), "{build}")
+                    .replace(self.properties.text("build.source.path"), "{sketch}")
                     .replace(self.properties.text("build.project_name"), "{name}")
             }));
         }
