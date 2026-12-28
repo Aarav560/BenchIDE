@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { preview } from 'vite';
 
+// Set another port to run several parts of this file at once.
+const PORT = Number(process.env.PORT ?? 4181);
 const shots = process.argv[2];
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -30,8 +32,8 @@ const PAGES = {
     const attempt = async (name, f) => { try { out[name] = String(await f()); } catch (e) { out[name] = 'refused'; } };
     await attempt('tauri', () => window.__TAURI_INTERNALS__ ? 'open' : 'refused');
     await attempt('ipc', () => fetch('http://ipc.localhost/hello', { method: 'POST' }).then(() => 'open'));
-    await attempt('net', () => fetch('http://localhost:4181/').then(() => 'open'));
-    await attempt('image', () => new Promise((yes, no) => { const i = new Image(); i.onload = () => yes('open'); i.onerror = no; i.src = 'http://localhost:4181/pixel.png'; }));
+    await attempt('net', () => fetch('http://localhost:${PORT}/').then(() => 'open'));
+    await attempt('image', () => new Promise((yes, no) => { const i = new Image(); i.onload = () => yes('open'); i.onerror = no; i.src = 'http://localhost:${PORT}/pixel.png'; }));
     await attempt('parent', () => parent.document.title);
     await attempt('storage', () => localStorage.length);
     await attempt('window', () => window.open('about:blank') ? 'open' : 'refused');
@@ -130,7 +132,7 @@ function fake([panels, maps]) {
   };
 }
 
-const server = await preview({ preview: { port: Number(process.env.PORT ?? 4181) }, logLevel: 'silent' });
+const server = await preview({ preview: { port: PORT }, logLevel: 'silent' });
 // The app asks its browser for the same: a panel of another site gets a process of its own.
 const browser = await chromium.launch({ args: ['--site-per-process'] });
 const failed = [];
@@ -151,7 +153,7 @@ async function check(name, test) {
   try {
     await page.route('http://panel.localhost/**', servePanel);
     await page.addInitScript(fake, [panels, maps]);
-    await page.goto('http://localhost:4181');
+    await page.goto(`http://localhost:${PORT}`);
     await page.locator('#status', { hasText: 'Ready' }).waitFor({ timeout: 8000 });
     await test(page);
     assert.deepEqual(errors, []);
@@ -385,7 +387,7 @@ await Promise.all([
     await openPanel(page, 'escape');
     const out = JSON.parse(await inside(page, 'escape').locator('#out').innerText());
     assert.deepEqual(out, { tauri: 'refused', ipc: 'refused', net: 'refused', image: 'refused', parent: 'refused', storage: 'refused', window: 'refused', leave: out.leave, eval: 'refused' });
-    assert.match(page.url(), /4181/);
+    assert.ok(page.url().includes(PORT));
     // Sending needs a yes, once, and is limited.
     await inside(page, 'escape').locator('#send').click();
     await answer(page, 'Refuse');
@@ -420,6 +422,8 @@ await Promise.all([
     await page.click('#tiles [aria-label=Plot]');
     const order = () => page.locator('.stack section').evaluateAll((e) => e.map((x) => x.getAttribute('aria-label')));
     assert.deepEqual(await order(), ['Radar', 'Plot', 'Serial']);
+    // The views slide in first.
+    await page.waitForFunction(() => { const x = document.querySelector('.grip').getBoundingClientRect().x; const still = x === window.was; window.was = x; return still; }, null, { polling: 120 });
     const grip = await page.locator('.grip').first().boundingBox();
     const tall = () => page.locator('section[aria-label=Radar]').evaluate((e) => e.clientHeight);
     const before = await tall();
@@ -435,6 +439,21 @@ await Promise.all([
     await page.locator('section[aria-label=Radar]').waitFor();
     assert.deepEqual(await order(), ['Radar', 'Plot', 'Serial']);
     assert.ok(Math.abs((await tall()) - after) < 2);
+  }),
+  check('a list of more boards is added with one click', async (page) => {
+    await bench(page, { boards: [] });
+    await page.click('#tiles [aria-label="Libraries and boards"]');
+    await page.click('.tools >> text=Boards');
+    await page.locator('.row', { hasText: 'Raspberry Pi Pico' }).waitFor();
+    await shot(page, 'more-boards');
+    await page.locator('.row', { hasText: 'Teensy' }).locator('button').click();
+    await says(page, 'The list was added');
+    assert.match((await calls(page, 'add_list'))[0].url, /pjrc\.com/);
+    assert.equal(await page.inputValue('[aria-label=Search]'), 'teensy');
+    await page.fill('[aria-label=Search]', '');
+    assert.equal(await page.locator('.row', { hasText: 'PJRC' }).count(), 0);
+    await page.locator('.row', { hasText: 'ESP32 boards' }).locator('button', { hasText: 'Install' }).click();
+    await says(page, 'Pins shows a map of each');
   }),
   check('another board is read beside the first', async (page) => {
     await page.click('#tiles [aria-label=Serial]');
@@ -459,7 +478,7 @@ await Promise.all([
     const query = await page.evaluate(() => window.bench.popped);
     const other = await page.context().newPage();
     await other.addInitScript(fake, [panels, maps]);
-    await other.goto(`http://localhost:4181/?${query}`);
+    await other.goto(`http://localhost:${PORT}/?${query}`);
     await other.locator('pre', { hasText: 'before' }).waitFor();
     await batch(page, { text: 'after\n' });
     await other.locator('pre', { hasText: 'after' }).waitFor();

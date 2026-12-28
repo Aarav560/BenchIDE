@@ -1,6 +1,7 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
   import { app } from '../lib/app.svelte';
+  import { MAKERS } from '../lib/makers';
   import { backend, type Change, type Example, type Package } from '../lib/backend';
   import Icon from './Icon.svelte';
 
@@ -80,7 +81,9 @@
         if (yes !== 'Install') return;
       }
     }
-    if (!(await change({ do: kind === 'boards' ? 'addBoards' : 'addLibrary', id: p.id, version }, `${p.name} ${version} is installed.`)) || kind !== 'libraries') return;
+    if (!(await change({ do: kind === 'boards' ? 'addBoards' : 'addLibrary', id: p.id, version }, `${p.name} ${version} is installed.`))) return;
+    if (kind === 'boards') return app.say(`${p.name} is installed. Its boards can be chosen now, and Pins shows a map of each.`, { label: 'Choose a board', run: () => (app.bar = 'boards') });
+    if (kind !== 'libraries') return;
     const panel = (await backend.libraryPanels().catch(() => [])).find(([name]) => name === p.name || name === p.id);
     if (panel) app.say(`${p.name} is installed. It brings a panel.`, { label: 'Add the panel', run: () => void app.addPanelFrom(panel[1]) });
   }
@@ -96,15 +99,16 @@
     const path = await open(folder ? { title: 'Add a library from its folder', directory: true } : { title: 'Add a library', filters: [{ name: 'Library', extensions: ['zip'] }] });
     if (path) await from(path);
   }
-  async function addList(url: string) {
+  async function addList(url: string, find = '') {
     if (!(await app.task('Adding', () => backend.addList(url)))) return;
     app.boardLists = [...app.boardLists, url];
     app.installed++;
-    [kind, words] = ['boards', ''];
-    app.say('The list of boards was added.');
+    [kind, words] = ['boards', find];
+    app.say(find ? 'The list was added. Install the package you need.' : 'The list of boards was added.');
   }
   const refresh = () => change({ do: 'update' }, 'The indexes are up to date.');
   const busy = $derived(!!app.phase);
+  const makers = $derived(MAKERS.filter((m) => !app.boardLists.includes(m.url) && has(m.name, m.about)));
 </script>
 
 <header><h1>Libraries and boards</h1><button class="ic" aria-label="Close libraries and boards" onclick={() => (app.page = null)}><Icon name="close" /></button></header>
@@ -158,7 +162,11 @@
       {#if wanted && wanted !== p.installed}<button class="key" disabled={busy} title={p.size ? size(p.size) : ''} onclick={() => install(p)}>{p.installed ? 'Change' : 'Install'}</button>{/if}
       {#if p.installed}<button class="key" disabled={busy} onclick={() => remove(p)}>Remove</button>{/if}
     </div>
-  {:else}<p class="none">{looking ? 'Looking…' : trouble || (query ? 'Nothing matches. Refresh gets the newest index.' : 'Nothing is installed yet. Search to find something.')}</p>{/each}
+  {:else}<p class="none">{looking ? 'Looking…' : trouble || (query ? (kind === 'boards' && makers.length ? 'Nothing in your lists matches.' : 'Nothing matches. Refresh gets the newest index.') : 'Nothing is installed yet. Search to find something.')}</p>{/each}
+  {#if kind === 'boards' && makers.length}
+    <h2>More boards</h2>
+    {#each makers as m (m.url)}<div class="row"><div><b>{m.name}</b><p>{m.about}</p></div><button class="key" disabled={busy} title={m.url} onclick={() => addList(m.url, m.find)}>Add</button></div>{/each}
+  {/if}
   {#if found.length > 40 + more}<button class="key" onclick={() => (more += 80)}>Show more</button>{/if}
 {/if}
 

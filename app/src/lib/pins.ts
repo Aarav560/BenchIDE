@@ -75,7 +75,8 @@ const ROLES: [RegExp, string][] = [[/^LED_BUILTIN$/, 'LED'], [/^RGB_BUILTIN$/, '
 /** What a pin is also known for, the most useful first. */
 export function roles(pin: BoardPin): string[] {
   const all = ROLES.flatMap(([is, say]) => pin.names.filter((n) => is.test(n)).map((n) => say || n));
-  return [...new Set(all)].filter((n) => n !== `D${pin.label}`);
+  // Beside the port's name, the number that sketches use.
+  return [...new Set(isPort(pin.label) ? [String(pin.number), ...all] : all)].filter((n) => n !== `D${pin.label}`);
 }
 
 /** Reads which pins a sketch uses. Only what the code says plainly: numbers and named constants. */
