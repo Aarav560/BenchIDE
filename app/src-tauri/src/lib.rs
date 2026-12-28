@@ -2,6 +2,7 @@
 
 mod bench;
 mod boards;
+mod claude;
 mod feed;
 mod mcp;
 mod panels;
@@ -414,6 +415,17 @@ fn program_path() -> String {
     std::env::current_exe().unwrap_or_default().display().to_string()
 }
 
+/// Whether Claude Desktop is here and knows this program: `missing`, `off` or `on`.
+#[tauri::command(async)]
+fn claude_desktop() -> &'static str {
+    claude::state(&claude::places(), &program_path())
+}
+
+#[tauri::command(async)]
+fn connect_claude(on: bool) -> Result<()> {
+    Ok(claude::set(&claude::places(), on.then(program_path).as_deref())?)
+}
+
 #[tauri::command(async)]
 fn decode_crash(bench: App, sketch: PathBuf, fqbn: String, port: String, text: String) -> Result<Option<Crash>> {
     bench.decode_crash(&sketch, &fqbn, &port, &text)
@@ -506,6 +518,8 @@ pub fn run() {
             write_panel,
             save_module,
             program_path,
+            claude_desktop,
+            connect_claude,
             decode_crash,
             memory,
             start_language,

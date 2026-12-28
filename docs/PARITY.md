@@ -9,7 +9,7 @@ Status: **works** (tried on Windows by the owner), **built** (in the app and tes
 | Verify, errors at their line, warning level | built | |
 | Board and port selection, every board option menu | built | A board can also be chosen before it is plugged in, to check code for it. The menus come from the installed board support |
 | Serial Monitor: speed, line endings, timestamps | built | Also search, filter, pause, recording, replay, and several boards at once |
-| Serial Plotter | built | Also radar, gauges, 3D, map, matrix, heatmap, table, controls, and panels of your own |
+| Serial Plotter | built | Also radar, gauges, 3D, map, matrix, heatmap, table, controls, and modules of your own, made with or without code |
 | Autocomplete, go to definition, find and replace, formatting | built | |
 | Preferences and themes | built | Black, graphite and light |
 | Upload to Uno | built | Our own uploader, verified |
@@ -17,12 +17,21 @@ Status: **works** (tried on Windows by the owner), **built** (in the app and tes
 | Upload to other boards | built, never run | Through `arduino-cli`. No such board was available |
 | Examples from boards and libraries | built | Opened as a copy in the sketchbook |
 | Library manager, zip libraries, Git libraries | built | Lists what else will be installed before anything is |
-| Board manager, extra board addresses | built | |
+| Board manager, extra board addresses | built | 14 makers' lists can be added with one click |
 | Export compiled binary | built | Checked with the real compiler |
 | Upload with a programmer, burn bootloader | built, never run | Needs a programmer. Burning asks first |
 | Installer | built | Not signed, so Windows warns. It has never been run |
 | Step debugging | not yet | Milestone 8, planned separately in the brief |
 | Cloud sketch sync | not planned | Left out in the brief |
+
+## Beyond the Arduino IDE
+
+| Feature | Status |
+|---|---|
+| Pin map of the board, with what the sketch uses, warnings and live levels | built, for every board whose installed support describes its pins |
+| Module creator: gauges, charts, radar, lights, buttons, sliders and switches without code | built |
+| Claude and other assistants, which ask before they upload, send or install | built |
+| Going back to an earlier upload, pinned projects, crash explanations, memory view | built |
 
 ## Differences
 

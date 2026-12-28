@@ -14,7 +14,7 @@ The name is a placeholder. It is defined once, in `product.json`.
 | [docs/STATUS.md](docs/STATUS.md) | Done, next, known problems |
 | [docs/PARITY.md](docs/PARITY.md) | Arduino IDE features and where each stands |
 | [docs/HARDWARE.md](docs/HARDWARE.md) | The boards used for testing |
-| [docs/PANELS.md](docs/PANELS.md) | How to make a panel |
+| [docs/PANELS.md](docs/PANELS.md) | How to make a module, with and without code |
 | [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) | Programs that come with the installer |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Speed measurements |
 | [docs/mockups/index.html](docs/mockups/index.html) | The chosen look, clickable |

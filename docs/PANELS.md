@@ -1,6 +1,16 @@
-# Making a panel
+# Making a module
 
-A panel is a folder with two files: `panel.json` says what it is, and `panel.js` draws it. The quickest start is in the app: **Libraries and boards**, **Panels**, **New panel**. It makes a folder with a working example, and saving a file there reloads the open panel.
+The app calls them modules. In the files and the code they are panels.
+
+## Without code
+
+**Modules**, **Create a new module**. Start from a ready one or from the values your board sends, add pieces, and watch the preview. Numbers, gauges, bars, charts, radars and lights show a value by its name. Buttons, sliders and switches send a text to the board; the module asks before the first one. **Change**, under **Libraries and boards**, **Modules**, opens it again.
+
+The result is a panel like those below, in the app's `my-panels` folder. Its `pieces` in `panel.json` are for the module creator. If you change `panel.js` by hand, the creator asks before it replaces your work and keeps it as `panel.before.js`.
+
+## With code
+
+A panel is a folder with two files: `panel.json` says what it is, and `panel.js` draws it. The quickest start is the link **write a module in JavaScript** in the module creator. It makes a folder with a working example, and saving a file there reloads the open panel.
 
 Two finished ones are in [`examples/panels`](../examples/panels): a radar and a plot.
 

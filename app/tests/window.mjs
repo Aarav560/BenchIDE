@@ -195,6 +195,30 @@ try {
     assert.equal(readFileSync(sketch, 'utf8'), before);
   });
 
+  await check('a module is made without code and saved as a real panel', async () => {
+    await click('#tiles [aria-label=Modules]');
+    await until(() => has('#cmd input'), 'the bar');
+    await keys('create a new' + ENTER);
+    await until(() => has('.chips button'), 'the module creator');
+    await js('[...document.querySelectorAll(".chips button")].find((b) => b.innerText === "Radar").click()');
+    await until(() => has('.view iframe.ready'), 'the preview');
+    await shot('module-creator');
+    await click('.name .key');
+    await until(() => has('section[aria-label=Radar] iframe.ready'), 'the finished module', 15000);
+    await until(() => $text('#status').then((t) => t.includes('is saved')), 'the message');
+  });
+
+  await check('the pin map comes from the installed board support (needs the Uno compiler)', async () => {
+    if (!compiler) return console.log('      skipped: no compiler');
+    // The button also closes the view.
+    if (!(await has('section[aria-label=Pins]'))) await click('#tiles [aria-label=Pins]');
+    await until(() => $text('section[aria-label=Pins]').then((t) => t.includes('Read from the code')), 'the pins');
+    // Pin A5 is only known as SCL to those who read the Uno's package.
+    await js('[...document.querySelectorAll("g.pin")].find((g) => g.textContent.includes("A5")).dispatchEvent(new MouseEvent("click", { bubbles: true }))');
+    await until(() => $text('.chosen').then((t) => t.includes('SCL')), 'the pin that was clicked');
+    await shot('pins');
+  });
+
   await check('the compiled program is exported (needs the Uno compiler)', async () => {
     if (!compiler) return console.log('      skipped: no compiler');
     await keys('k', CTRL);

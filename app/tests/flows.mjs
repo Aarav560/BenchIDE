@@ -67,7 +67,7 @@ function fake([panels, maps]) {
   const quiet = { text: '', readings: [], format: null, unclear: [], bad: 0, lost: 0, state: null };
   const fail = (o) => { throw { message: '', fix: null, diagnostics: [], output: '', missing: null, ...o }; };
   const b = (window.bench = {
-    calls: [], made: {}, byHand: false, disk: {}, answer: true, send: null, broken: false, installed: true, lock: null, ui: null, panels, maps, crash: null, readOnly: false, ports: [
+    calls: [], made: {}, claude: 'off', byHand: false, disk: {}, answer: true, send: null, broken: false, installed: true, lock: null, ui: null, panels, maps, crash: null, readOnly: false, ports: [
       { port: 'COM3', fqbn: 'arduino:avr:uno', name: 'Arduino Uno', simulated: false },
       { port: 'COM5', fqbn: null, name: 'USB Serial', simulated: false },
     ],
@@ -92,6 +92,7 @@ function fake([panels, maps]) {
       b.panels = [...b.panels.filter((p) => p !== old), { ...manifest, built_in: false, allowed: old?.allowed ?? [], folder: '/x' }];
       return true;
     },
+    claude_desktop: () => b.claude, connect_claude: ({ on }) => { b.claude = on ? 'on' : 'off'; },
     remove_panel: ({ id }) => { b.panels = b.panels.filter((p) => p.id !== id); },
     all_boards: () => [['esp32:esp32:esp32c6', 'ESP32C6 Dev Module'], ['arduino:avr:mega', 'Arduino Mega'], ['rp2040:rp2040:rpipico', 'Raspberry Pi Pico'], ['esp8266:esp8266:nodemcuv2', 'NodeMCU 1.0'],
       ['teensy:avr:teensy41', 'Teensy 4.1'], ['STMicroelectronics:stm32:Nucleo_64', 'Nucleo-64'], ['arduino:avr:nano', 'Arduino Nano'], ['a:b:unheard', 'Unheard Of']], pinned: () => b.lock, pop_out: ({ query }) => { b.popped = query; },
@@ -433,6 +434,19 @@ await Promise.all([
     assert.equal((await calls(page, 'save_module')).at(-1).manifest.version, '1.0.1');
     assert.deepEqual(chars, []);
   }),
+  check('Claude Desktop is connected with one click, and disconnected again', async (page) => {
+    await page.click('#tiles [aria-label=Settings]');
+    const line = page.locator('.line', { hasText: 'Claude Desktop' });
+    assert.equal((await calls(page, 'connect_claude')).length, 0, 'never by itself');
+    await line.locator('text=Connect').click();
+    await line.locator('text=Connected').waitFor();
+    await says(page, 'start it again');
+    await page.waitForFunction(() => window.bench.calls.some((c) => c[0] === 'open_assistant'));
+    await line.scrollIntoViewIfNeeded();
+    await shot(page, 'claude');
+    await line.locator('text=Disconnect').click();
+    await line.locator('button', { hasText: /^Connect$/ }).waitFor();
+  }),
   check('a panel cannot reach the app, the network or the page around it', async (page) => {
     await page.click('#tiles [aria-label=Serial]');
     await openPanel(page, 'escape');
@@ -635,7 +649,7 @@ await Promise.all([
     await page.keyboard.press('Control+,');
     await page.locator('label', { hasText: 'Let an assistant' }).locator('input').check();
     await page.waitForFunction(() => window.bench.call);
-    await page.locator('code', { hasText: 'claude mcp add benchide' }).waitFor();
+    await page.locator('code', { hasText: 'claude mcp add --scope user benchide' }).waitFor();
     const ask = (id, tool, args = {}) => page.evaluate(([id, tool, args]) => window.bench.call({ id, tool, arguments: args }), [id, tool, args]);
     const said = async (id) => { await page.waitForFunction((i) => window.bench.answers?.[i], id); return page.evaluate((i) => window.bench.answers[i], id); };
     await ask(1, 'read_project');

@@ -34,6 +34,9 @@ An earlier build, by the owner: the window and the simulated board work. Everyth
 | Compiling, exporting | Real compilers |
 | Pinned projects build without the internet | Real compiler, with the network cut off |
 | Panels cannot reach the app, the network or the page; an endless loop is stopped | A hostile panel, in Chromium. In the real Linux window, without the loop |
+| Pin maps | Read from 57 real board packages: 886 of 919 boards. The drawn boards are checked pin by pin against their packages |
+| The module creator | Real window and real files; the pieces in Chromium |
+| Connecting Claude Desktop | Its settings file, with unit tests. Never with a real Claude Desktop |
 | The assistant | The real app and its real `--mcp` program, up to a refused upload |
 | Crash explanations, memory view | Real ESP32 and Uno programs |
 | Serial formats, port manager | Unit tests and virtual ports |
@@ -45,6 +48,7 @@ An earlier build, by the owner: the window and the simulated board work. Everyth
 - **No real board has been used.** That covers uploading, resetting, unplugging, crashes from a real chip, live pin levels, programmers and bootloaders.
 - **The installer has only been unpacked, never run**, and the language tools have not run on Windows.
 - Installing libraries and boards from inside the app: the screens with a scripted backend, and only parts of the service behind them for real.
+- Drawn pin layouts against real boards.
 - Map images: openstreetmap.org could not be reached from here.
 - Views in a window of their own: in Chromium, not in the real app.
 - The `arduino-cli` upload for boards other than Uno and ESP32.

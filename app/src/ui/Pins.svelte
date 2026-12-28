@@ -121,7 +121,7 @@
 
 <style>
   .pins { position: absolute; inset: 58px 0 0; padding: 0 18px 18px; overflow: auto; scrollbar-width: none; }
-  svg { display: block; width: 100%; max-height: 62%; margin-bottom: 16px; }
+  svg { display: block; width: 100%; max-height: max(62%, 300px); margin-bottom: 16px; }
   text { font: 14px var(--ui); fill: var(--soft); } .mark { font-size: 20px; } .big { font-size: 52px; font-weight: 700; fill: var(--ink); }
   .pcb { fill: rgb(var(--a) / .05); stroke: rgb(var(--a) / .24); stroke-width: 2; } .metal { fill: rgb(var(--a) / .14); stroke: rgb(var(--a) / .19); stroke-width: 2; }
   .hdr, .chip { fill: var(--back); } .chip { stroke: rgb(var(--a) / .14); stroke-width: 2; } .hole { fill: var(--card); stroke: rgb(var(--a) / .24); stroke-width: 2; }

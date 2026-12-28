@@ -182,6 +182,12 @@ async fn the_language_server_completes_names() {
                 server.send(&ask.to_string()).await.unwrap();
             }
             if message["id"] == 2 && message["method"].is_null() {
+                // clangd still reads the sketch on a busy computer. The editor asks again with every letter.
+                if message["result"]["items"].is_null() {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    server.send(&ask.to_string()).await.unwrap();
+                    continue;
+                }
                 return message.to_string();
             }
         }

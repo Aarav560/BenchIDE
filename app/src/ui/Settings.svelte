@@ -9,6 +9,7 @@
   let program = $state('');
   let list = $state('');
   let copied = $state('');
+  let desktop = $state<'missing' | 'off' | 'on'>('off');
   const fqbn = $derived(app.board?.fqbn ? plain(app.board.fqbn) : null);
   const chosen = $derived((fqbn && app.space?.options[fqbn]) || {});
 
@@ -21,10 +22,22 @@
     backend.boardDetails(asked).then((d) => { if (!stale) details = d; }, () => { if (!stale) details = null; });
     return () => (stale = true);
   });
+  const look = () => backend.claudeDesktop().then((d) => (desktop = d), () => {});
+  $effect(() => void look());
   $effect(() => void backend.programPath().then((p) => (program = p)));
   const setup = $derived(JSON.stringify({ mcpServers: { benchide: { command: program, args: ['--mcp'] } } }, null, 2));
-  const claude = $derived(`claude mcp add benchide -- "${program}" --mcp`);
+  const claude = $derived(`claude mcp add --scope user benchide -- "${program}" --mcp`);
 
+  async function connect(on: boolean) {
+    try {
+      await backend.connectClaude(on);
+      if (on) app.setPreferences({ assistant: true });
+      app.say(on ? 'Claude Desktop is connected. Quit it from its icon beside the clock and start it again.' : 'Claude Desktop no longer uses BenchIDE.');
+    } catch (e) {
+      app.fail(e);
+    }
+    await look();
+  }
   async function warnings(level: string) {
     app.warnings = level;
     await backend.setWarnings(level).catch((e) => app.fail(e));
@@ -90,7 +103,11 @@
   </section>
 
   <section>
-    <h2>AI assistant</h2>
+    <h2>Claude and other assistants</h2>
+    <div class="line"><span>Claude Desktop</span>
+      {#if desktop === 'on'}<span class="soft">Connected</span><button class="key" onclick={() => connect(false)}>Disconnect</button>
+      {:else}<button class="key main" onclick={() => connect(true)}>Connect</button>{/if}</div>
+    <p>{desktop === 'on' ? 'If Claude does not list BenchIDE among its tools, quit it from its icon beside the clock and start it again. BenchIDE has to be open.' : desktop === 'missing' ? 'Claude Desktop was not found on this computer. Claude in the browser cannot reach programs on your computer.' : 'Adds BenchIDE to the settings of Claude Desktop. Your other entries stay, and a copy of the old settings is kept.'}</p>
     <label>Let an assistant on this computer use BenchIDE<input type="checkbox" checked={app.prefs.assistant} onchange={(e) => app.setPreferences({ assistant: e.currentTarget.checked })} /></label>
     <p>It can read the open sketch, the errors and the serial data, compile, and create modules. Uploading, sending to the board and installing libraries ask you here first.</p>
     {#if app.prefs.assistant}
@@ -107,6 +124,7 @@
   section { padding: 0 0 26px; } h2 { font-size: 15px; font-weight: 600; padding-bottom: 6px; }
   label { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 42px; border-bottom: 1px solid var(--line); }
   label select { max-width: 60%; } input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--tint); } input[type='number'] { width: 84px; }
+  .line { display: flex; align-items: center; gap: 10px; min-height: 42px; border-bottom: 1px solid var(--line); } .line > :first-child { margin-right: auto; } .soft { color: var(--soft); }
   p { padding: 10px 0 0; color: var(--soft); line-height: 1.5; max-width: 60ch; }
   .themes { display: flex; gap: 8px; padding: 4px 0 12px; }
   .themes button { width: 104px; padding: 6px 6px 8px; border-radius: 12px; background: var(--lift); } .themes [aria-pressed='true'] { box-shadow: 0 0 0 2px var(--tint); }
