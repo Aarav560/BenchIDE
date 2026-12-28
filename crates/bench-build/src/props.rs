@@ -19,6 +19,10 @@ impl Properties {
         self.0.get(key).map(String::as_str)
     }
 
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
     /// The arguments the platform would hand to its serial upload tool, with every known name filled in.
     pub fn upload_arguments(&self) -> Option<String> {
         let tool = self

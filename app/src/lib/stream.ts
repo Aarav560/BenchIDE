@@ -54,7 +54,7 @@ export class Stream {
     for (const part of parts) {
       const line = part.endsWith('\r') ? part.slice(0, -1) : part;
       if (line.startsWith(PINS)) {
-        for (const [, pin, level] of line.matchAll(/(A?\d+)=(\d+)/g)) this.pins.set(pin!, Number(level));
+        for (const [, pin, level] of line.matchAll(/(\w+)=(\d+)/g)) this.pins.set(pin!, Number(level));
       } else this.lines.push({ t: now, text: line });
     }
     if (this.lines.length > LINES * 1.2) this.lines.splice(0, this.lines.length - LINES);

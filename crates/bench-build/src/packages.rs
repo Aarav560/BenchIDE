@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 use crate::pb::{self, download_progress::Message as Download};
-use crate::{BuildError, BuildService, Client, Install, other, platform};
+use crate::pins::{BoardMap, board_map};
+use crate::{BuildError, BuildService, Client, Install, Properties, other, platform};
 
 /// Enough to choose from; a longer list only slows the window down.
 const MOST: usize = 60;
@@ -25,6 +26,10 @@ pub struct BoardDetails {
     pub options: Vec<BoardOption>,
     /// Id and name.
     pub programmers: Vec<(String, String)>,
+    /// The board's pins, if its package describes them.
+    pub map: Option<BoardMap>,
+    /// Where its maker shows them.
+    pub pinout: String,
 }
 
 /// A library or a platform, in the same words, so that one list can show both.
@@ -110,6 +115,8 @@ impl Catalog {
         };
         let d = self.client.board_details(request).await.map_err(other)?.into_inner();
         Ok(BoardDetails {
+            map: board_map(&Properties::new(&d.build_properties)),
+            pinout: d.pinout,
             name: d.name,
             options: d
                 .config_options

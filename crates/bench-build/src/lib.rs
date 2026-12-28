@@ -5,6 +5,7 @@
 mod language;
 mod lock;
 mod packages;
+mod pins;
 mod props;
 
 use std::collections::HashMap;
@@ -20,6 +21,7 @@ use tonic::transport::Channel;
 pub use language::LanguageServer;
 pub use lock::{Lock, Pinned};
 pub use packages::{BoardDetails, BoardOption, Catalog, Dependency, Example, Package};
+pub use pins::{BoardMap, BoardPin};
 pub use props::Properties;
 
 #[allow(clippy::all, clippy::pedantic, dead_code)]
