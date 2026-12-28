@@ -32,7 +32,7 @@
   }
 
   $effect(() => {
-    void app.prefs.theme;
+    void app.worn;
     const shade = app.tint.map((c) => (dark ? c * 0.42 : 255 - (255 - c) * 0.45) | 0) as typeof app.tint;
     dither(haze, 228, Math.min(300, height * 0.4), shade, (x, y, _, w, h) =>
       0.62 * Math.max(0, 1 - Math.hypot((x / w - 0.5) * 0.7, 1 - y / h)) ** 2.2);
@@ -109,7 +109,7 @@
     <div id="space">
       <h2>{space?.sketch.name ?? ''}</h2>
       {#each space?.sketch.files ?? [] as file (file.name)}
-        <button class={["tab", { on: !app.page && !app.outside && space?.file === file.name }]} onclick={() => app.pickFile(file.name)}><Icon name="file" /><span>{file.name}</span></button>
+        <button class={["tab", { on: !app.page && !app.outside && space?.file === file.name }]} onclick={() => app.pickFile(file.name)}><Icon name="file" /><span>{file.name}</span>{#if app.marks.some((m) => m.error && m.file === file.name)}<i class="bad" title="Has an error"></i>{/if}</button>
       {/each}
       {#if naming}
         <!-- svelte-ignore a11y_autofocus -->
@@ -171,6 +171,7 @@
   .tab:hover { background: var(--lift); }
   .tab.on { background: var(--lifted); color: var(--ink); box-shadow: 0 1px 3px #0004; }
   .tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bad { flex: none; width: 7px; height: 7px; margin: 0 5px 0 auto; border-radius: 50%; background: var(--err); }
   .tab .ic { margin-left: auto; width: 24px; height: 24px; }
   form { flex: none; } form input { width: 100%; height: 36px; padding: 0 12px; border: 0; outline: 0; border-radius: 10px; background: var(--lift); color: var(--ink); font: inherit; box-shadow: 0 0 0 1px var(--tint) inset; }
   hr { flex: none; width: calc(100% - 16px); height: 1px; border: 0; background: var(--line); margin: 7px 8px; }
