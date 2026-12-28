@@ -45,7 +45,7 @@ impl Lock {
             })
             .collect();
         platforms.dedup();
-        let mut libraries: Vec<Pinned> = result
+        let libraries = result
             .used_libraries
             .iter()
             // The others come with the platform, which is pinned already.
@@ -56,6 +56,36 @@ impl Lock {
                 from: String::new(),
             })
             .collect();
+        Lock::new(fqbn, platforms, libraries)
+    }
+
+    pub(crate) fn of_own(built: &bench_engine::Built, fqbn: &str) -> Self {
+        let mut platforms: Vec<Pinned> = [&built.board, &built.core]
+            .into_iter()
+            .map(|p| Pinned {
+                name: p.id(),
+                version: p.version.clone(),
+                from: if p.package == "arduino" {
+                    String::new()
+                } else {
+                    p.list().unwrap_or_default()
+                },
+            })
+            .collect();
+        platforms.dedup();
+        let own = built
+            .libraries
+            .iter()
+            .filter(|l| l.place == bench_engine::library::Place::User);
+        let libraries = own.map(|l| Pinned {
+            name: l.name.clone(),
+            version: l.version.clone(),
+            from: String::new(),
+        });
+        Lock::new(fqbn, platforms, libraries.collect())
+    }
+
+    fn new(fqbn: &str, platforms: Vec<Pinned>, mut libraries: Vec<Pinned>) -> Self {
         libraries.sort_by(|a, b| a.name.cmp(&b.name));
         Lock {
             profile: PROFILE.into(),
@@ -206,7 +236,12 @@ impl BuildService {
             }
         }
         if problems.is_empty() {
-            Ok(Compiler { client, instance })
+            // Our engine knows only what is installed for everyone.
+            Ok(Compiler {
+                client,
+                instance,
+                folders: None,
+            })
         } else {
             Err(BuildError::Other(format!(
                 "The pinned versions could not be loaded: {}",

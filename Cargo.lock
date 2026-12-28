@@ -222,6 +222,7 @@ dependencies = [
 name = "bench-build"
 version = "0.3.1"
 dependencies = [
+ "bench-engine",
  "prost",
  "prost-types",
  "protox",
@@ -244,6 +245,16 @@ dependencies = [
  "object",
  "serde",
  "sha2",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "bench-engine"
+version = "0.3.1"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
 ]
 

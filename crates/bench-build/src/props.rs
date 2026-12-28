@@ -15,6 +15,10 @@ impl Properties {
         )
     }
 
+    pub(crate) fn from_pairs<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> Self {
+        Properties(pairs.map(|(k, v)| (k.to_string(), v.to_string())).collect())
+    }
+
     pub fn get(&self, key: &str) -> Option<&str> {
         self.0.get(key).map(String::as_str)
     }

@@ -86,6 +86,7 @@ class App {
   worn = $state(0);
   private wearing = '';
   warnings = $state('');
+  cliBuilds = $state(false);
   boardLists = $state.raw<string[]>([]);
   status = $state('');
   action = $state.raw<Action | null>(null);
@@ -155,8 +156,9 @@ class App {
   // ---- start and settings
 
   async start() {
-    const { ui, known, warnings, board_lists } = await backend.hello();
+    const { ui, known, warnings, cli_builds, board_lists } = await backend.hello();
     this.known = known;
+    this.cliBuilds = cli_builds;
     this.warnings = warnings || 'default';
     this.boardLists = board_lists;
     type Old = Saved & { tool?: View };
@@ -1052,6 +1054,7 @@ class App {
         this.built++;
         const flash = compiled?.sections[0];
         if (flash) note = `${flash.size.toLocaleString('en')} bytes, ${Math.round((100 * flash.size) / flash.max)}% of flash`;
+        if (compiled?.fallback) note += ', by arduino-cli because BenchIDE could not build it';
         if (compiled?.warnings.length) {
           this.mark(s, { diagnostics: compiled.warnings, output: compiled.warnings.map((w) => `${w.file}:${w.line}: ${w.message}`).join('\n') });
           note += `, ${compiled.warnings.length} ${compiled.warnings.length === 1 ? 'warning' : 'warnings'}`;

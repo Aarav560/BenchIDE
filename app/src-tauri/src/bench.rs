@@ -78,7 +78,7 @@ impl From<BuildError> for Problem {
             }
             BuildError::MissingPlatform(_) => problem.missing = Some("platform"),
             BuildError::Sketch { diagnostics, output } => (problem.diagnostics, problem.output) = (diagnostics, output),
-            BuildError::NotStarted(_) | BuildError::Other(_) => {}
+            BuildError::NotStarted(_) | BuildError::TooBig(_) | BuildError::Other(_) => {}
         }
         problem
     }
@@ -147,6 +147,8 @@ pub struct Step {
 pub struct Compiled {
     pub sections: Vec<Section>,
     pub warnings: Vec<Diagnostic>,
+    /// Why `arduino-cli` had to build it, if our own engine could not.
+    pub fallback: Option<String>,
     /// The code had not changed since the last build, so that one was used.
     pub reused: bool,
 }
@@ -380,6 +382,9 @@ impl Bench {
             Some(profile) => self.pinned(builder, &work.sketch, profile, |_| {}).await?,
             None => self.service(builder).await?.compiler(),
         };
+        if self.store.get().cli_builds {
+            compiler = compiler.with_cli();
+        }
         let result = compiler.compile(&job, |p| step(p / 100.0)).await;
         if result
             .as_ref()
@@ -399,6 +404,7 @@ impl Bench {
         let compiled = Compiled {
             sections: built.sections,
             warnings: built.warnings,
+            fallback: built.fallback,
             reused: false,
         };
         let ready = Ready {
@@ -411,6 +417,12 @@ impl Bench {
         };
         builder.ready = Some(ready.clone());
         Ok(ready)
+    }
+
+    /// Chooses between our own compiling and that of `arduino-cli`.
+    pub async fn set_cli_builds(&self, on: bool) -> Result<(), String> {
+        self.builder.lock().await.ready = None;
+        self.store.change(|s| s.cli_builds = on)
     }
 
     /// Installs support for a board. Only called after the user agreed to the download.

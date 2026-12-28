@@ -90,6 +90,15 @@ async fn compiles_and_places_errors() {
     assert!(built.folder.join("radar.ino.elf").is_file());
     assert!(!built.sections.is_empty());
     assert!(built.properties.upload_arguments().is_some());
+    assert_eq!(built.fallback, None, "our own engine must do it");
+    let theirs = compiler.clone().with_cli().compile(&job, |_| {}).await.unwrap();
+    assert_ne!(built.folder, theirs.folder);
+    assert_eq!(built.sections, theirs.sections);
+    assert_eq!(built.lock, theirs.lock);
+    assert_eq!(
+        built.properties.upload_arguments(),
+        theirs.properties.upload_arguments()
+    );
 
     // The editor's text wins over the file, and the error is where the mistake is.
     let mut broken = job.clone();

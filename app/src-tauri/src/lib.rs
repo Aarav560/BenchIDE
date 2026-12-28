@@ -39,6 +39,7 @@ struct Hello {
     ui: serde_json::Value,
     known: Vec<(&'static str, &'static str)>,
     warnings: String,
+    cli_builds: bool,
     board_lists: Vec<String>,
 }
 
@@ -49,6 +50,7 @@ fn hello(bench: App) -> Hello {
         ui: settings.ui,
         known: boards::KNOWN.to_vec(),
         warnings: settings.warnings,
+        cli_builds: settings.cli_builds,
         board_lists: settings.board_lists,
     }
 }
@@ -160,6 +162,11 @@ fn builds(bench: App, sketch: PathBuf) -> Result<Vec<Build>> {
 #[tauri::command]
 async fn roll_back(bench: App<'_>, work: Work, id: u64, on_step: Channel<Step>) -> Result<Uploaded> {
     bench.roll_back(&work, id, move |step| drop(on_step.send(step))).await
+}
+
+#[tauri::command]
+async fn set_cli_builds(bench: App<'_>, on: bool) -> Result<()> {
+    Ok(bench.set_cli_builds(on).await?)
 }
 
 #[tauri::command]
@@ -545,6 +552,7 @@ pub fn run() {
             builds,
             roll_back,
             set_warnings,
+            set_cli_builds,
             add_file,
             all_boards,
             board_details,

@@ -10,7 +10,7 @@ export interface Problem { message: string; fix: string | null; diagnostics: Dia
 export interface Work { sketch: string; fqbn: string; port: string; speed: number | null; files: Record<string, string>; profile: string | null }
 export interface Step { phase: string; part: number }
 export interface Section { name: string; size: number; max: number }
-export interface Compiled { sections: Section[]; warnings: Diagnostic[]; reused: boolean }
+export interface Compiled { sections: Section[]; warnings: Diagnostic[]; fallback: string | null; reused: boolean }
 export interface Uploaded { board: string; size: number; written: number | null; repaired: number; seconds: number; baud: number; simulated: boolean }
 export interface Install { label: string; done: number; total: number }
 export interface Build { id: number; time: number; board: string }
@@ -51,7 +51,7 @@ export interface Frame { address: number; function: string; file: string; line: 
 export interface Crash { reason: string; meaning: string; frames: Frame[]; same_program: boolean | null; partial: boolean }
 export interface Memory { symbols: { name: string; from: string; flash: number; ram: number }[]; sources: [name: string, flash: number, ram: number][] }
 export interface Call { id: number; tool: string; arguments: Record<string, unknown> }
-export interface Hello { ui: unknown; known: [string, string][]; warnings: string; board_lists: string[] }
+export interface Hello { ui: unknown; known: [string, string][]; warnings: string; cli_builds: boolean; board_lists: string[] }
 
 function channel<T>(onmessage: (message: T) => void): Channel<T> {
   const c = new Channel<T>();
@@ -63,6 +63,7 @@ type On<T> = (message: T) => void;
 export const backend = {
   hello: () => invoke<Hello>('hello'),
   remember: (ui: unknown) => invoke<void>('remember', { ui }),
+  setCliBuilds: (on: boolean) => invoke<void>('set_cli_builds', { on }),
   setWarnings: (level: string) => invoke<void>('set_warnings', { level }),
 
   boards: () => invoke<Board[]>('boards'),

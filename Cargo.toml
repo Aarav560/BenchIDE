@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 bench-build = { path = "crates/bench-build" }
+bench-engine = { path = "crates/bench-engine" }
 bench-elf = { path = "crates/bench-elf" }
 bench-ports = { path = "crates/bench-ports" }
 bench-stream = { path = "crates/bench-stream" }

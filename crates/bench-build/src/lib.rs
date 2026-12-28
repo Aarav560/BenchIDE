@@ -4,6 +4,7 @@
 
 mod language;
 mod lock;
+mod own;
 mod packages;
 mod pins;
 mod props;
@@ -18,6 +19,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tonic::transport::Channel;
 
+pub use bench_engine::{Diagnostic, Section};
 pub use language::LanguageServer;
 pub use lock::{Lock, Pinned};
 pub use packages::{BoardDetails, BoardOption, Catalog, Dependency, Example, Package};
@@ -66,26 +68,10 @@ pub enum BuildError {
         diagnostics: Vec<Diagnostic>,
         output: String,
     },
+    #[error("The sketch is too big for this board: {0}")]
+    TooBig(String),
     #[error("{0}")]
     Other(String),
-}
-
-/// A compiler message, placed where it belongs. Lines and columns count from 1.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Diagnostic {
-    pub error: bool,
-    pub message: String,
-    pub file: String,
-    pub line: u32,
-    pub column: u32,
-}
-
-/// Space used, such as flash or RAM.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Section {
-    pub name: String,
-    pub size: u64,
-    pub max: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -97,6 +83,8 @@ pub struct Built {
     pub warnings: Vec<Diagnostic>,
     /// The versions this build used.
     pub lock: Lock,
+    /// Why `arduino-cli` built it after our own engine gave up.
+    pub fallback: Option<String>,
 }
 
 /// What to compile. `unsaved` replaces files on disk, by path relative to the sketch, so a
@@ -111,6 +99,7 @@ pub struct Job {
 }
 
 pub struct BuildService {
+    folders: Option<bench_engine::Folders>,
     client: Client,
     instance: pb::Instance,
     port: u16,
@@ -176,7 +165,12 @@ impl BuildService {
             .into_inner()
             .instance;
         let instance = instance.ok_or_else(|| BuildError::NotStarted("it gave no instance".into()))?;
+        let mut folders = bench_engine::Folders::find();
+        if let (Some(folders), Some(text)) = (&mut folders, config.and_then(|c| std::fs::read_to_string(c).ok())) {
+            folders.configure(&text);
+        }
         let mut service = BuildService {
+            folders,
             client,
             instance,
             port,
@@ -213,6 +207,7 @@ impl BuildService {
         Compiler {
             client: self.client.clone(),
             instance: self.instance,
+            folders: self.folders.clone(),
         }
     }
 
@@ -263,11 +258,37 @@ pub struct Install {
 pub struct Compiler {
     client: Client,
     instance: pb::Instance,
+    /// Where our own engine finds boards and libraries. Without it, `arduino-cli` builds.
+    folders: Option<bench_engine::Folders>,
 }
 
 impl Compiler {
+    /// Leaves the building to `arduino-cli`.
+    #[must_use]
+    pub fn with_cli(mut self) -> Self {
+        self.folders = None;
+        self
+    }
+
     /// Compiles a sketch. Dropping the returned future cancels the build.
+    ///
+    /// Our own engine does it. When a step fails that has nothing to do with the user's code, `arduino-cli` gets a try:
+    /// a board package may use something that we do not know.
     pub async fn compile(&mut self, job: &Job, mut on_percent: impl FnMut(f32)) -> Result<Built, BuildError> {
+        if let Some(folders) = self.folders.clone() {
+            match own::compile(folders, job, &mut on_percent).await {
+                Err(BuildError::Other(reason)) => {
+                    let mut built = self.compile_with_cli(job, on_percent).await?;
+                    built.fallback = Some(reason);
+                    return Ok(built);
+                }
+                result => return result,
+            }
+        }
+        self.compile_with_cli(job, on_percent).await
+    }
+
+    async fn compile_with_cli(&mut self, job: &Job, mut on_percent: impl FnMut(f32)) -> Result<Built, BuildError> {
         // No build path is passed: that would switch off the shared cache of compiled cores.
         let request = pb::CompileRequest {
             instance: Some(self.instance),
@@ -316,6 +337,7 @@ impl Compiler {
                 .collect(),
             warnings: diagnostics(&result),
             lock: Lock::of(&result, &job.fqbn),
+            fallback: None,
         })
     }
 }

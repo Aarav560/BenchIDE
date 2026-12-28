@@ -44,6 +44,10 @@
     app.warnings = level;
     await backend.setWarnings(level).catch((e) => app.fail(e));
   }
+  async function builder(cli: boolean) {
+    app.cliBuilds = cli;
+    await backend.setCliBuilds(cli).catch((e) => app.fail(e));
+  }
   async function addList(e: Event) {
     e.preventDefault();
     const url = list.trim();
@@ -83,6 +87,8 @@
   <section>
     <h2>Compiler</h2>
     <label>Warnings<select value={app.warnings} onchange={(e) => warnings(e.currentTarget.value)}>{#each LEVELS as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>
+    <label>Compile with<select value={app.cliBuilds ? 'cli' : 'own'} onchange={(e) => builder(e.currentTarget.value === 'cli')}><option value="own">BenchIDE</option><option value="cli">arduino-cli</option></select></label>
+    <p>Both use the compiler of your board's maker. Pinned projects always use arduino-cli.</p>
   </section>
 
   <Look />

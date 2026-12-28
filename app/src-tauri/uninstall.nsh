@@ -35,6 +35,8 @@ Var WorkKept
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     Delete "$SMPROGRAMS\Uninstall ${PRODUCTNAME}.lnk"
+    ; Compiled files, which can always be made again.
+    RmDir /r "$LOCALAPPDATA\BenchIDE-build"
     ${If} $PassiveMode <> 1
       ${If} $WorkKept = 10
         MessageBox MB_OK|MB_ICONINFORMATION "Your sketches and modules were copied to a ${PRODUCTNAME} folder in Documents before the application data was deleted." /SD IDOK
