@@ -195,6 +195,64 @@ try {
     assert.equal(readFileSync(sketch, 'utf8'), before);
   });
 
+  await check('the real compiler’s missing semicolon turns the right line red (needs the Uno compiler)', async () => {
+    if (!compiler) return console.log('      skipped: no compiler');
+    const before = readFileSync(sketch, 'utf8');
+    await js('document.querySelector(".monaco-editor textarea, .monaco-editor .native-edit-context").focus()');
+    await keys('\uE010', CTRL);
+    await keys(ENTER + 'int broken = 1' + ENTER + 'int whole = 2;');
+    const line = readFileSync(sketch, 'utf8').split('\n').length + 1;
+    await keys(ENTER, CTRL);
+    await until(() => has('.errpill'), 'the error', 60000);
+    assert.match(await $text('.errpill'), /A ; is missing at the end of this line/);
+    assert.equal(Number(await $text('.line-numbers.errline')), line);
+    await shot('red-line');
+    for (let i = 0; i < 40 && readFileSync(sketch, 'utf8') !== before; i++) {
+      await keys('z', CTRL);
+      await wait(1100);
+    }
+    assert.equal(readFileSync(sketch, 'utf8'), before);
+  });
+
+  await check('an example module is added, opened, and removed with its files; its sketch opens', async () => {
+    await js('document.querySelector(\'#tiles [aria-label="Libraries and boards"]\').click()');
+    await js('[...document.querySelectorAll(".tools button")].find((b) => b.innerText === "Modules").click()');
+    await until(() => js('return document.querySelectorAll("article").length === 8'), 'the examples');
+    await wait(500);
+    await shot('modules');
+    const card = 'const card = [...document.querySelectorAll("article")].find((a) => a.innerText.includes("Joystick"));';
+    await js(`${card} card.querySelector(".act button").click()`);
+    await until(() => $text('#status').then((t) => t.includes('“Joystick” is added')), 'the message');
+    await js(`${card} card.querySelector(".act button").click()`);
+    await until(() => has('section[aria-label=Joystick] iframe.ready'), 'the module', 15000);
+    await js('document.querySelector(\'#tiles [aria-label="Libraries and boards"]\').click()');
+    await until(() => has('[aria-label="Remove Joystick"]'), 'the row');
+    await js('document.querySelector(\'[aria-label="Remove Joystick"]\').click()');
+    await until(async () => !(await has('[aria-label="Remove Joystick"]')), 'it to be gone');
+    await js(`${card} card.querySelector(".act button").click()`);
+    await until(() => has('[aria-label="Remove Joystick"]'), 'it to be added again');
+    await js('document.querySelector(\'[aria-label="Look at Knob"]\').click()');
+    await until(() => has('.detail iframe.ready'), 'the preview');
+    await js('[...document.querySelectorAll(".detail button")].find((b) => b.innerText === "Open its sketch").click()');
+    await until(() => $text('.view-lines').then((t) => t.includes('Potentiometer') || t.includes('knob')), 'the sketch');
+    await keys('k', CTRL);
+    await until(() => has('#cmd input'), 'the bar');
+    await keys('go to radar' + ENTER);
+    await until(() => $text('#space h2').then((t) => t === 'radar'), 'the first sketch again');
+  });
+
+  await check('a colour set changes the real window', async () => {
+    await js('document.querySelector("#tiles [aria-label=Settings]").click()');
+    await until(() => has('.themes button'), 'the settings');
+    await js('[...document.querySelectorAll(".themes button")].find((b) => b.innerText === "Violet").click()');
+    await wait(600);
+    assert.equal(await js('return getComputedStyle(document.body).backgroundColor'), 'rgb(27, 24, 38)');
+    await shot('violet');
+    await js('[...document.querySelectorAll("button")].find((b) => b.innerText === "Undo all changes").click()');
+    assert.equal(await js('return getComputedStyle(document.body).backgroundColor'), 'rgb(0, 0, 0)');
+    await js('document.querySelector(\'#page [aria-label^=Close]\').click()');
+  });
+
   await check('a module is made without code and saved as a real panel', async () => {
     await click('#tiles [aria-label=Modules]');
     await until(() => has('#cmd input'), 'the bar');

@@ -111,7 +111,7 @@ function fake([panels, maps]) {
     open_assistant: ({ onCall }) => { b.call = sender(onCall); }, close_assistant: () => { b.call = null; }, answer_assistant: (a) => { (b.answers ??= {})[a.id] = a; },
     record: () => null, stop_recording: () => null, save_text: ({ text }) => { b.saved = text; }, tile: async () => new Promise((done) => { const c = document.createElement('canvas'); c.width = c.height = 256; c.getContext('2d').fillRect(0, 0, 128, 128); c.toBlob(async (b) => done(await b.arrayBuffer())); }),
     boards: () => [...b.ports, { port: 'Simulator', fqbn: 'arduino:avr:uno', name: 'Simulated Uno', simulated: true }],
-    open_example: sketch, open_sketch: sketch,
+    open_example: ({ name }) => (name ? { folder: `C:\\Sketches\\${name}`, name, files: [{ name: `${name}.ino`, text: '// example\n' }] } : sketch()), share_module: () => null, open_sketch: sketch,
     disconnect: () => { b.send = null; }, send: () => null, builds: () => [{ id: 1, time: 1, board: 'arduino:avr:uno@COM3' }],
     pick_board: ({ port, fqbn }) => { b.ports = b.ports.map((p) => (p.port === port ? { ...p, fqbn, name: 'ESP32' } : p)); },
     save_file: ({ name, text }) => { if (b.readOnly) fail({ message: `${name} was not saved: Access is denied.` }); b.disk[name] = text; },
@@ -119,7 +119,7 @@ function fake([panels, maps]) {
     compile: async ({ onStep, background }) => {
       if (!background) await steps(sender(onStep), ['Compiling']);
       if (!b.installed) fail({ message: 'Support for arduino:avr is not installed.', missing: 'platform' });
-      if (b.broken) fail({ message: 'The sketch has errors.', output: 'motor.h:66: error', diagnostics: [{ error: true, message: "expected ';' before '}' token <img src=x onerror=window.pwned=1>", file: 'C:\\Sketches\\radar\\motor.h', line: 65, column: 12 }] });
+      if (b.broken) fail({ message: 'The sketch has errors.', output: 'motor.h:66: error', diagnostics: Array.isArray(b.broken) ? b.broken : [{ error: true, message: "expected ';' before '}' token <img src=x onerror=window.pwned=1>", file: 'C:\\Sketches\\radar\\motor.h', line: 65, column: 12 }] });
       return { sections: [{ name: 'text', size: 5214, max: 32256 }], warnings: [], reused: false };
     },
     upload: async ({ onStep }) => { await steps(sender(onStep), ['Connecting', 'Comparing', 'Writing', 'Verifying']); return { board: 'ATmega328P', size: 5214, written: 256, repaired: 0, seconds: 1.4, baud: 57600, simulated: false }; },
@@ -210,6 +210,121 @@ await Promise.all([
     await page.keyboard.type(';');
     await page.locator('.errpill').waitFor({ state: 'detached' });
     await page.waitForFunction(() => window.bench.disk['motor.h']?.includes('delay(30);'));
+  }),
+  check('the line at fault is red, its number too, and marks move along with the text', async (page) => {
+    const file = 'C:\\Sketches\\radar\\motor.h';
+    // The first is how the Uno's compiler puts it: it names the line after the one without a semicolon.
+    await bench(page, { broken: [{ error: true, message: "expected ';' before '}' token", file, line: 66, column: 1 }, { error: true, message: "'x' was not declared in this scope", file, line: 2, column: 3 }, { error: false, message: 'unused', file, line: 64, column: 3 }] });
+    await page.click('#run');
+    await says(page, 'Not uploaded. Line 65 of motor.h has an error. 1 more follows; F8 goes to the next.');
+    await page.locator('.errpill', { hasText: 'A ; is missing at the end of this line' }).waitFor();
+    const band = page.locator('.view-overlays .errband').first();
+    await band.waitFor();
+    const seen = await band.evaluate((e) => ({ colour: getComputedStyle(e).backgroundColor, wide: e.getBoundingClientRect().width / document.querySelector('#ed').clientWidth }));
+    const [r, g, b, a] = seen.colour.match(/[\d.]+/g).map(Number);
+    assert.ok(r > g * 1.5 && r > b * 1.5 && a > 0.2, `not red: ${seen.colour}`);
+    assert.ok(seen.wide > 0.8, 'the whole line');
+    assert.equal(await page.locator('.line-numbers.errline').innerText(), '65');
+    assert.equal(await page.locator('.line-numbers.warnline').innerText(), '64');
+    await page.locator('.tab', { hasText: 'motor.h' }).locator('.bad').waitFor();
+    await page.waitForTimeout(500);
+    await shot(page, 'red-line');
+    // A new line above moves the mark down with its text.
+    await page.locator('.view-line', { hasText: 'void loop' }).click();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.line-numbers.errline')?.innerText === '66');
+    await page.locator('.view-line', { hasText: 'delay(30)' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(';');
+    await page.locator('.errpill', { hasText: 'is missing' }).waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.errpill').count(), 1, 'the other error is still there');
+  }),
+  check('example modules: looked at, added with one click, opened, shared and removed', async (page) => {
+    await page.click('#tiles [aria-label="Libraries and boards"]');
+    await page.click('.tools >> text=Modules');
+    assert.equal(await page.locator('article').count(), 8);
+    await page.waitForTimeout(500);
+    await shot(page, 'modules');
+    await page.click('[aria-label="Look at Plant watering"]');
+    await inside(page, 'maker').locator('button', { hasText: 'Water now' }).click();
+    await page.locator('text=Would send “water”').waitFor();
+    assert.equal((await calls(page, 'send')).length, 0);
+    await page.waitForTimeout(2500);
+    await shot(page, 'module-detail');
+    assert.equal((await calls(page, 'save_module')).length, 0, 'looking adds nothing');
+    await page.click('.words >> text=Add');
+    await says(page, '“Plant watering” is added.');
+    const [saved] = await calls(page, 'save_module');
+    assert.deepEqual([saved.example, saved.fresh, saved.manifest.id, saved.manifest.permissions], [true, true, 'plant-watering', ['send']]);
+    await page.click('text=All modules');
+    const row = page.locator('.row', { hasText: 'Plant watering' });
+    await row.locator('text=Share').click();
+    assert.equal((await calls(page, 'share_module'))[0].id, 'plant-watering');
+    await row.locator('text=Remove').click();
+    await row.waitFor({ state: 'detached' });
+    await page.fill('[aria-label=Search]', 'joystick');
+    assert.equal(await page.locator('article').count(), 1);
+    await page.locator('article .act button').click();
+    await page.locator('article .act >> text=Open').click();
+    await page.locator('section[aria-label=Joystick] iframe.ready').waitFor();
+    await page.click('#tiles [aria-label="Libraries and boards"]');
+    await page.fill('[aria-label=Search]', '');
+    await page.click('[aria-label="Look at Knob"]');
+    await page.click('text=Open its sketch');
+    await page.locator('#space h2', { hasText: 'knob' }).waitFor();
+  }),
+  check('colours and fonts are one’s own, seen at once, kept, and undone', async (page) => {
+    const style = (name) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+    const token = (word) => page.locator('.view-line span span', { hasText: word }).first().evaluate((e) => getComputedStyle(e).color);
+    const paint = (name, hex) => page.locator('.colours label', { hasText: name }).locator('input').evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, hex);
+    await page.click('#tiles [aria-label=Settings]');
+    await page.locator('.themes button', { hasText: 'Violet' }).click();
+    await page.waitForTimeout(700);
+    await shot(page, 'look-violet');
+    await page.locator('.themes button', { hasText: 'Paper' }).click();
+    await page.waitForTimeout(700);
+    await shot(page, 'look-paper');
+    await page.locator('.themes button', { hasText: 'Black' }).click();
+    await paint('Keywords', '#ff0080');
+    await paint('Types', '#00c0ff');
+    await paint('Functions', '#40e060');
+    await paint('Highlight', '#ffee00');
+    await paint('Errors', '#ff00ff');
+    await page.locator('label', { hasText: 'Space between lines' }).locator('select').selectOption('1.8');
+    await page.locator('label', { hasText: 'Text size in the editor' }).locator('input').fill('18');
+    await page.keyboard.press('Tab');
+    await page.locator('label', { hasText: 'Wrap long lines' }).locator('input').check();
+    await page.locator('label', { hasText: 'Overview of the file' }).locator('input').check();
+    await paint('Comments', '#111111');
+    await page.locator('text=Hard to read on this background: comments.').waitFor();
+    // A font that is not there is refused.
+    await page.locator('label', { hasText: 'Font of the code' }).locator('select').selectOption('…');
+    await page.fill('[aria-label="Name of the font"]', 'No Such Font');
+    await page.click('text=Use it');
+    await page.locator('text=no font with that name').waitFor();
+    await page.fill('[aria-label="Name of the font"]', 'DejaVu Sans Mono');
+    await page.click('text=Use it');
+    await page.waitForTimeout(400);
+    await page.reload();
+    await page.click('#space >> text=motor.h');
+    await page.locator('.view-line', { hasText: 'Serial' }).waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await token('void'), 'rgb(0, 192, 255)');
+    assert.equal(await token('begin'), 'rgb(64, 224, 96)');
+    assert.equal(await style('--err'), 'rgb(255 0 255)');
+    const lines = await page.locator('.view-lines').evaluate((e) => [getComputedStyle(e).fontFamily, getComputedStyle(e).fontSize]);
+    assert.match(lines[0], /DejaVu Sans Mono/);
+    assert.equal(lines[1], '18px');
+    await shot(page, 'look-own');
+    await page.click('.view-lines');
+    await page.keyboard.press('Control+Minus');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.view-lines')).fontSize === '17px');
+    await page.click('#tiles [aria-label=Settings]');
+    await page.click('text=Undo all changes');
+    assert.equal(await page.locator('text=Undo all changes').count(), 0);
+    assert.equal(await style('--a'), '242 242 243');
   }),
   check('board support is installed only after a yes, then Run goes on', async (page) => {
     await bench(page, { installed: false });
@@ -454,12 +569,14 @@ await Promise.all([
     assert.deepEqual(out, { tauri: 'refused', ipc: 'refused', net: 'refused', image: 'refused', parent: 'refused', storage: 'refused', window: 'refused', leave: out.leave, eval: 'refused' });
     assert.ok(page.url().includes(PORT));
     // Sending needs a yes, once, and is limited.
+    await page.waitForTimeout(900); // a click into a frame misses while the view slides in
     await inside(page, 'escape').locator('#send').click();
     await answer(page, 'Refuse');
     await page.waitForTimeout(200);
     assert.equal((await calls(page, 'send')).length, 0);
     await page.click('section:has(iframe) .close');
     await openPanel(page, 'escape');
+    await page.waitForTimeout(900); // a click into a frame misses while the view slides in
     await inside(page, 'escape').locator('#send').click();
     await answer(page, 'Allow');
     await page.waitForFunction(() => window.bench.calls.some((c) => c[0] === 'send'));
