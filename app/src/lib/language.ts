@@ -1,4 +1,4 @@
-// Talks to arduino-language-server, which the Rust side runs, and gives Monaco what it answers:
+// Talks to clangd, which the Rust side runs and tells about sketches, and gives Monaco what it answers:
 // completion, hover, signatures, definitions and formatting.
 import * as monaco from 'monaco-editor/editor/editor.api.js';
 import { backend } from './backend';
@@ -51,7 +51,7 @@ class Language {
     this.folder = folder;
     if (!fqbn) return;
     try {
-      if (!(await backend.startLanguage(fqbn, (m) => this.wanted === wanted && this.hear(m))) || this.wanted !== wanted) return;
+      if (!(await backend.startLanguage(fqbn, folder, (m) => this.wanted === wanted && this.hear(m))) || this.wanted !== wanted) return;
       const capabilities = { textDocument: { completion: { completionItem: { snippetSupport: true, documentationFormat: ['markdown', 'plaintext'] } }, hover: { contentFormat: ['markdown'] } } };
       await this.ask('initialize', { processId: null, rootUri: monaco.Uri.file(folder).toString(), capabilities }, true);
       if (this.wanted !== wanted) return;

@@ -1,4 +1,4 @@
-//! Measures BenchIDE's own build service and uploaders against `arduino-cli`, as docs/BENCHMARKS.md reports them.
+//! Measures BenchIDE's own compiling and uploading against `arduino-cli`, if there is one, as docs/BENCHMARKS.md reports them.
 //!
 //! Both sides compile the same sketch with the same installed boards, each with a cache of its own, and they take turns.
 
@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use bench_build::{BuildService, Compiler, Job, find_cli};
+use bench_build::{Compiler, Job, find_tool, open};
 use bench_ports::{PortManager, SystemOpener, list_ports};
 use bench_upload::esp::BAUD_RATES;
 use bench_upload::{FlashFile, Image};
@@ -21,7 +21,8 @@ benchctl compile <board> [--runs 10] [--config arduino-cli.yaml] [--only blink]
 benchctl upload  <board> <port> [--runs 10] [--config arduino-cli.yaml] [--only blink]
 
 <board> is a full name such as arduino:avr:uno or esp32:esp32:esp32.
-upload replaces the program on the board, many times. It never touches fuses or the bootloader.";
+upload replaces the program on the board, many times. It never touches fuses or the bootloader.
+Without arduino-cli, on the PATH or in an Arduino IDE 2, only BenchIDE is measured.";
 
 const BLINK: &str = include_str!("../sketches/blink.ino");
 const RADAR: &str = include_str!("../../../app/src-tauri/examples-sketches/radar/radar.ino");
@@ -110,9 +111,15 @@ struct Side {
 
 impl Side {
     /// Uses the user's own settings, except for the place of the build cache.
-    fn new(cli: &Path, root: &Path, name: &str, config: Option<&Path>) -> Result<Self> {
+    fn new(cli: Option<&Path>, root: &Path, name: &str, config: Option<&Path>) -> Result<Self> {
         let folder = root.join(name);
         fs::create_dir_all(&folder)?;
+        let Some(cli) = cli else {
+            return Ok(Side {
+                folder,
+                config: PathBuf::new(),
+            });
+        };
         let mut dump = Command::new(cli);
         dump.args(["config", "dump"]);
         if let Some(config) = config {
@@ -151,7 +158,7 @@ impl Side {
     }
 }
 
-async fn ours(compiler: &mut Compiler, board: &str, sketch: &Path) -> Result<(Duration, Image, PathBuf)> {
+async fn ours(compiler: &Compiler, board: &str, sketch: &Path) -> Result<(Duration, Image, PathBuf)> {
     let job = Job {
         sketch: sketch.into(),
         fqbn: board.into(),
@@ -159,14 +166,12 @@ async fn ours(compiler: &mut Compiler, board: &str, sketch: &Path) -> Result<(Du
     };
     let began = Instant::now();
     let built = compiler.compile(&job, |_| ()).await?;
-    if let Some(reason) = built.fallback {
-        return Err(format!("Our own engine did not build it: {reason}").into());
-    }
     let image = Image::read(
         board,
         sketch,
         &built.folder,
         built.properties.upload_arguments().as_deref(),
+        || compiler.tools(board, None).map_err(Box::<dyn Error>::from),
     )?;
     Ok((began.elapsed(), image, built.folder))
 }
@@ -191,7 +196,7 @@ fn theirs(cli: &Path, config: &Path, words: &[&str]) -> Result<Duration> {
 fn summary(times: &[Duration]) -> String {
     let mut t: Vec<f32> = times.iter().map(Duration::as_secs_f32).collect();
     if t.is_empty() {
-        return "failed | failed".into();
+        return "- | -".into();
     }
     t.sort_by(f32::total_cmp);
     let middle = (t[(t.len() - 1) / 2] + t[t.len() / 2]) / 2.0;
@@ -205,19 +210,20 @@ fn root() -> Result<PathBuf> {
 }
 
 async fn compile(o: Options) -> Result<()> {
-    let cli = find_cli().ok_or("arduino-cli was not found.")?;
+    let cli = find_tool("arduino-cli");
     let root = root()?;
-    let a = Side::new(&cli, &root, "ours", o.config.as_deref())?;
-    let b = Side::new(&cli, &root, "theirs", o.config.as_deref())?;
+    let a = Side::new(cli.as_deref(), &root, "ours", o.config.as_deref())?;
+    let b = Side::new(cli.as_deref(), &root, "theirs", o.config.as_deref())?;
     let began = Instant::now();
-    let service = BuildService::start(&cli, Some(&a.config)).await?;
+    let installed = open(o.config.as_deref(), &[])?;
     println!("Compile, {}, {} runs. Seconds.\n", o.board, o.runs);
     println!(
-        "Starting the build service, once for each start of the app: {:.2} s\n",
+        "Getting ready, once for each start of the app: {:.2} s\n",
         began.elapsed().as_secs_f32()
     );
     println!("| Sketch | Case | BenchIDE median | slowest | arduino-cli median | slowest |\n|---|---|---|---|---|---|");
-    let mut compiler = service.compiler().with_cache(a.folder.join("cache"));
+    let sides = if cli.is_some() { 2 } else { 1 };
+    let compiler = installed.compiler().with_cache(a.folder.join("cache"));
     for (name, text) in sketches(&o.board) {
         if o.only.as_deref().is_some_and(|only| only != name) {
             continue;
@@ -231,13 +237,13 @@ async fn compile(o: Options) -> Result<()> {
                     _ => "sketch".into(),
                 };
                 let fresh = case == "library added";
-                for side in [&a, &b] {
+                for side in [&a, &b].into_iter().take(sides) {
                     let sketch = side.sketch(&folder, name, text)?;
                     if case == "first build" {
                         side.forget()?;
                     }
                     if fresh || (run == 0 && case != "first build") {
-                        prepare(side, &a, &mut compiler, &cli, &o.board, &sketch).await?;
+                        prepare(side, &a, &compiler, cli.as_deref(), &o.board, &sketch).await?;
                     }
                     match case {
                         "one line changed" => _ = side.sketch(&folder, name, &edited(text, run))?,
@@ -249,10 +255,10 @@ async fn compile(o: Options) -> Result<()> {
                 // They take turns at going first, so that neither gains from a warm disk.
                 for first in [run % 2 == 0, run % 2 != 0] {
                     if first {
-                        x.push(ours(&mut compiler, &o.board, &sketch(&a)).await?.0);
-                    } else {
+                        x.push(ours(&compiler, &o.board, &sketch(&a)).await?.0);
+                    } else if let Some(cli) = &cli {
                         let path = sketch(&b).display().to_string();
-                        y.push(theirs(&cli, &b.config, &["compile", "--fqbn", &o.board, &path])?);
+                        y.push(theirs(cli, &b.config, &["compile", "--fqbn", &o.board, &path])?);
                     }
                 }
             }
@@ -264,10 +270,17 @@ async fn compile(o: Options) -> Result<()> {
 }
 
 /// A build that is not measured.
-async fn prepare(side: &Side, a: &Side, compiler: &mut Compiler, cli: &Path, board: &str, sketch: &Path) -> Result<()> {
+async fn prepare(
+    side: &Side,
+    a: &Side,
+    compiler: &Compiler,
+    cli: Option<&Path>,
+    board: &str,
+    sketch: &Path,
+) -> Result<()> {
     if std::ptr::eq(side, a) {
         ours(compiler, board, sketch).await?;
-    } else {
+    } else if let Some(cli) = cli {
         theirs(
             cli,
             &side.config,
@@ -290,11 +303,12 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
 
 async fn upload(o: Options) -> Result<()> {
     let port = o.port.ok_or("Which port? `benchctl ports` lists them.")?;
-    let cli = find_cli().ok_or("arduino-cli was not found.")?;
+    let cli = find_tool("arduino-cli");
     let root = root()?;
-    let side = Side::new(&cli, &root, "builds", o.config.as_deref())?;
-    let service = BuildService::start(&cli, Some(&side.config)).await?;
-    let mut compiler = service.compiler();
+    let side = Side::new(cli.as_deref(), &root, "builds", o.config.as_deref())?;
+    let compiler = open(o.config.as_deref(), &[])?
+        .compiler()
+        .with_cache(side.folder.join("cache"));
     println!(
         "Upload to {} on {port}, {} runs. Seconds. Every BenchIDE upload is verified.\n",
         o.board, o.runs
@@ -308,7 +322,7 @@ async fn upload(o: Options) -> Result<()> {
         let mut builds: Vec<(Image, PathBuf)> = Vec::new();
         for run in 0..=o.runs {
             let sketch = side.sketch("sketch", name, &edited(text, run))?;
-            let (_, image, folder) = ours(&mut compiler, &o.board, &sketch).await?;
+            let (_, image, folder) = ours(&compiler, &o.board, &sketch).await?;
             let kept = root.join(format!("{name}-{run}"));
             copy(&folder, &kept)?;
             builds.push((image, kept));
@@ -316,6 +330,9 @@ async fn upload(o: Options) -> Result<()> {
         for case in ["one line changed", "same program again"] {
             let build = |run: usize| &builds[if case == "one line changed" { run } else { 0 }];
             for how in ["BenchIDE", "arduino-cli", "arduino-cli --verify"] {
+                if how != "BenchIDE" && cli.is_none() {
+                    continue;
+                }
                 let (mut times, mut failed) = (Vec::new(), 0);
                 for run in 0..=o.runs {
                     let result = if how == "BenchIDE" {
@@ -323,12 +340,14 @@ async fn upload(o: Options) -> Result<()> {
                             Some(Image::Files(files)) => files.clone(),
                             _ => Vec::new(),
                         };
-                        send(&o.board, &port, &build(run).0, previous, &cli)
-                    } else {
+                        send(&o.board, &port, &build(run).0, previous)
+                    } else if let Some(cli) = &cli {
                         let folder = build(run).1.display().to_string();
                         let mut words = vec!["upload", "--fqbn", &o.board, "--port", &port, "--input-dir", &folder];
                         words.extend(how.strip_prefix("arduino-cli ").filter(|w| !w.is_empty()));
-                        theirs(&cli, &side.config, &words)
+                        theirs(cli, &side.config, &words)
+                    } else {
+                        continue;
                     };
                     match result {
                         Ok(took) if run > 0 => times.push(took),
@@ -351,10 +370,10 @@ async fn upload(o: Options) -> Result<()> {
 }
 
 /// One upload with our own uploader, from opening the port to closing it.
-fn send(board: &str, port: &str, image: &Image, previous: Vec<FlashFile>, cli: &Path) -> Result<Duration> {
+fn send(board: &str, port: &str, image: &Image, previous: Vec<FlashFile>) -> Result<Duration> {
     let began = Instant::now();
     let session = PortManager::new(SystemOpener).open(port, 115_200)?;
-    let uploader = image.uploader(board, previous, BAUD_RATES[0], || Some(cli.into()))?;
+    let uploader = image.uploader(board, previous, BAUD_RATES[0])?;
     uploader.upload(&session, &mut |_| ())?;
     drop(session);
     Ok(began.elapsed())
@@ -380,6 +399,6 @@ mod tests {
         let t = |s: &[u64]| summary(&s.iter().map(|s| Duration::from_secs(*s)).collect::<Vec<_>>());
         assert_eq!(t(&[9, 1, 2]), "2.00 | 9.00");
         assert_eq!(t(&[4, 1, 2, 9]), "3.00 | 9.00");
-        assert_eq!(t(&[]), "failed | failed");
+        assert_eq!(t(&[]), "- | -");
     }
 }

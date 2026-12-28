@@ -15,8 +15,6 @@ pub struct Settings {
     pub speeds: HashMap<String, u32>,
     /// How much the compiler warns about: `none`, `default`, `more` or `all`.
     pub warnings: String,
-    /// Whether `arduino-cli` compiles, instead of our own engine.
-    pub cli_builds: bool,
     /// Extra board lists, added for this app only.
     pub board_lists: Vec<String>,
     /// Panels the user added, by id.

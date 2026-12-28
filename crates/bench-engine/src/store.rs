@@ -278,6 +278,13 @@ impl Store {
         &self.at
     }
 
+    /// Whether the lists of boards and libraries were ever downloaded.
+    pub fn has_lists(&self) -> bool {
+        ["package_index.json", "library_index.json"]
+            .iter()
+            .all(|f| self.at.data.join(f).is_file())
+    }
+
     /// Adds the address of a board list.
     pub fn add_list(&mut self, url: &str) {
         if url != BOARDS && !self.lists.iter().any(|u| u == url) {

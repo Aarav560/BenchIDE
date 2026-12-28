@@ -81,7 +81,7 @@ function fake([panels, maps]) {
     for (const phase of phases) for (let i = 0; i <= 5; i++) { on({ phase, part: i / 5 }); await wait(16); }
   };
   const commands = {
-    hello: () => ({ ui: JSON.parse(sessionStorage.ui ?? 'null'), known: [['arduino:avr:uno', 'Arduino Uno'], ['esp32:esp32:esp32', 'ESP32']], warnings: '', cli_builds: false, board_lists: [] }),
+    hello: () => ({ ui: JSON.parse(sessionStorage.ui ?? 'null'), known: [['arduino:avr:uno', 'Arduino Uno'], ['esp32:esp32:esp32', 'ESP32']], warnings: '', board_lists: [] }),
     remember: ({ ui }) => { sessionStorage.ui = JSON.stringify(ui); },
     panels: () => b.panels, panel_stamp: () => b.stamp ?? 1, library_panels: () => (b.brings ? [['RadarKit', '/lib/RadarKit']] : []), add_panel: () => 'plot-example',
     allow_panel: ({ id, permission }) => { b.panels = b.panels.map((p) => (p.id === id ? { ...p, allowed: [permission] } : p)); },
@@ -97,7 +97,7 @@ function fake([panels, maps]) {
     all_boards: () => [['esp32:esp32:esp32c6', 'ESP32C6 Dev Module'], ['arduino:avr:mega', 'Arduino Mega'], ['rp2040:rp2040:rpipico', 'Raspberry Pi Pico'], ['esp8266:esp8266:nodemcuv2', 'NodeMCU 1.0'],
       ['teensy:avr:teensy41', 'Teensy 4.1'], ['STMicroelectronics:stm32:Nucleo_64', 'Nucleo-64'], ['arduino:avr:nano', 'Arduino Nano'], ['a:b:unheard', 'Unheard Of']], pinned: () => b.lock, pop_out: ({ query }) => { b.popped = query; },
     pin: () => (b.lock = { profile: 'pinned', fqbn: 'arduino:avr:uno', platforms: [{ name: 'arduino:avr', version: '1.8.8', from: '' }], libraries: [{ name: 'Servo', version: '1.3.0', from: '' }] }),
-    unpin: () => { b.lock = null; }, restore: () => null, set_warnings: () => null, set_cli_builds: () => null, program_path: () => 'C:\\Apps\\BenchIDE.exe',
+    unpin: () => { b.lock = null; }, restore: () => null, set_warnings: () => null, program_path: () => 'C:\\Apps\\BenchIDE.exe',
     board_details: ({ fqbn }) => { const map = b.maps[fqbn.split(':').slice(0, 3).join(':')]; if (!map) fail({ message: 'Not installed.' }); return { name: 'Arduino Uno', options: [{ id: 'cpu', label: 'Processor', values: [['a', 'New Bootloader', true], ['b', 'Old Bootloader', false]] }], programmers: [['usbasp', 'USBasp'], ['isp', 'Arduino as ISP']], map }; },
     libraries: ({ words }) => [{ id: 'Servo', name: 'Servo', author: 'Arduino', about: 'Controls <b>servo</b> motors.', website: '', installed: '1.2.2', versions: ['1.3.0', '1.2.2'], fits: true, size: 60000 },
       { id: 'RadarKit', name: 'RadarKit', author: 'Somebody', about: 'Draws radars.', website: '', installed: '', versions: ['2.0.0'], fits: false, size: 9000 }].filter((p) => p.name.toLowerCase().includes(words.toLowerCase())),
@@ -120,7 +120,7 @@ function fake([panels, maps]) {
       if (!background) await steps(sender(onStep), ['Compiling']);
       if (!b.installed) fail({ message: 'Support for arduino:avr is not installed.', missing: 'platform' });
       if (b.broken) fail({ message: 'The sketch has errors.', output: 'motor.h:66: error', diagnostics: Array.isArray(b.broken) ? b.broken : [{ error: true, message: "expected ';' before '}' token <img src=x onerror=window.pwned=1>", file: 'C:\\Sketches\\radar\\motor.h', line: 65, column: 12 }] });
-      return { sections: [{ name: 'text', size: 5214, max: 32256 }], warnings: [], fallback: null, reused: false };
+      return { sections: [{ name: 'text', size: 5214, max: 32256 }], warnings: [], reused: false };
     },
     upload: async ({ onStep }) => { await steps(sender(onStep), ['Connecting', 'Comparing', 'Writing', 'Verifying']); return { board: 'ATmega328P', size: 5214, written: 256, repaired: 0, seconds: 1.4, baud: 57600, simulated: false }; },
     roll_back: async ({ onStep }) => { await steps(sender(onStep), ['Writing']); return { board: 'ATmega328P', size: 5000, written: 512, repaired: 0, seconds: 1, baud: 57600, simulated: false }; },
@@ -730,8 +730,6 @@ await Promise.all([
     await page.locator('label', { hasText: 'Programmer' }).locator('select').selectOption('usbasp');
     await page.locator('label', { hasText: 'Warnings' }).locator('select').selectOption('all');
     assert.deepEqual(await calls(page, 'set_warnings'), [{ level: 'all' }]);
-    await page.locator('label', { hasText: 'Compile with' }).locator('select').selectOption('cli');
-    assert.deepEqual(await calls(page, 'set_cli_builds'), [{ on: true }]);
     await shot(page, 'settings');
     await page.click('text=Light');
     await page.waitForTimeout(300);

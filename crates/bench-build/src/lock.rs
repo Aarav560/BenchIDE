@@ -1,4 +1,4 @@
-//! Pins a project to exact versions, in the `sketch.yaml` that `arduino-cli` itself reads.
+//! Pins a project to exact versions, in the `sketch.yaml` that Arduino's own tools read too.
 //!
 //! The pinned versions live in a cache of their own, apart from the libraries the user has installed.
 
@@ -7,8 +7,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::pb::{self, init_response};
-use crate::{BuildError, BuildService, Catalog, Compiler, Install, other};
+use crate::BuildError;
 
 /// The profile we write. A file with other profiles belongs to the user.
 const PROFILE: &str = "benchide";
@@ -30,36 +29,7 @@ pub struct Pinned {
 }
 
 impl Lock {
-    pub(crate) fn of(result: &pb::BuilderResult, fqbn: &str) -> Self {
-        let mut platforms: Vec<Pinned> = [&result.board_platform, &result.build_platform]
-            .into_iter()
-            .flatten()
-            .map(|p| Pinned {
-                name: p.id.clone(),
-                version: p.version.clone(),
-                from: if p.id.starts_with("arduino:") {
-                    String::new()
-                } else {
-                    p.package_url.clone()
-                },
-            })
-            .collect();
-        platforms.dedup();
-        let libraries = result
-            .used_libraries
-            .iter()
-            // The others come with the platform, which is pinned already.
-            .filter(|l| matches!(l.location(), pb::LibraryLocation::User | pb::LibraryLocation::Profile))
-            .map(|l| Pinned {
-                name: l.name.clone(),
-                version: l.version.clone(),
-                from: String::new(),
-            })
-            .collect();
-        Lock::new(fqbn, platforms, libraries)
-    }
-
-    pub(crate) fn of_own(built: &bench_engine::Built, fqbn: &str) -> Self {
+    pub(crate) fn of(built: &bench_engine::Built, fqbn: &str) -> Self {
         let mut platforms: Vec<Pinned> = [&built.board, &built.core]
             .into_iter()
             .map(|p| Pinned {
@@ -97,7 +67,7 @@ impl Lock {
 
     fn yaml(&self) -> String {
         let mut out = format!(
-            "# Exact versions for this project. Written by BenchIDE, read by arduino-cli.\nprofiles:\n  {}:\n",
+            "# Exact versions for this project. Written by BenchIDE. Arduino's tools read it too.\nprofiles:\n  {}:\n",
             self.profile
         );
         // Writing to a String cannot fail.
@@ -148,106 +118,18 @@ impl Lock {
     }
 }
 
-impl Catalog {
-    /// The versions a sketch is pinned to, if it is.
-    pub async fn lock(&mut self, sketch: &Path) -> Result<Option<Lock>, BuildError> {
-        let request = pb::LoadSketchRequest {
-            sketch_path: sketch.to_string_lossy().into_owned(),
+impl From<bench_engine::Profile> for Lock {
+    fn from(p: bench_engine::Profile) -> Self {
+        let pin = |w: bench_engine::Wanted| Pinned {
+            name: w.name,
+            version: w.version,
+            from: w.from,
         };
-        let sketch = self
-            .client
-            .load_sketch(request)
-            .await
-            .map_err(other)?
-            .into_inner()
-            .sketch;
-        Ok(sketch
-            .and_then(|s| s.default_profile)
-            .filter(|p| !p.name.is_empty())
-            .map(|p| Lock {
-                profile: p.name,
-                fqbn: p.fqbn,
-                platforms: p
-                    .platforms
-                    .into_iter()
-                    .map(|p| Pinned {
-                        name: p.id,
-                        version: p.version.unwrap_or_default(),
-                        from: p.index_url.unwrap_or_default(),
-                    })
-                    .collect(),
-                libraries: p
-                    .libraries
-                    .into_iter()
-                    .filter_map(|l| {
-                        use pb::profile_library_reference::Library;
-                        Some(match l.library? {
-                            Library::IndexLibrary(l) => Pinned {
-                                name: l.name,
-                                version: l.version,
-                                from: String::new(),
-                            },
-                            Library::LocalLibrary(l) => Pinned {
-                                name: l.path.clone(),
-                                version: String::new(),
-                                from: l.path,
-                            },
-                        })
-                    })
-                    .collect(),
-            }))
-    }
-}
-
-impl BuildService {
-    /// A compiler that sees only the pinned versions. Downloads those it has never fetched before; after that it
-    /// works without internet.
-    pub async fn pinned(
-        &self,
-        sketch: &Path,
-        profile: &str,
-        mut on_step: impl FnMut(Install),
-    ) -> Result<Compiler, BuildError> {
-        let mut client = self.client.clone();
-        let instance = client
-            .create(pb::CreateRequest {})
-            .await
-            .map_err(other)?
-            .into_inner()
-            .instance;
-        let instance = instance.ok_or_else(|| BuildError::Other("arduino-cli gave no instance.".into()))?;
-        let request = pb::InitRequest {
-            instance: Some(instance),
-            profile: profile.into(),
-            sketch_path: sketch.to_string_lossy().into_owned(),
-        };
-        let mut stream = client.init(request).await.map_err(other)?.into_inner();
-        let mut label = String::new();
-        let mut problems = Vec::new();
-        while let Some(response) = stream.message().await.map_err(other)? {
-            match response.message {
-                Some(init_response::Message::InitProgress(p)) => {
-                    if let Some(p) = p.download_progress {
-                        crate::packages::downloaded(p, &mut label, &mut on_step);
-                    }
-                }
-                Some(init_response::Message::Error(status)) => problems.push(status.message),
-                _ => {}
-            }
-        }
-        if problems.is_empty() {
-            // Our engine knows only what is installed for everyone.
-            Ok(Compiler {
-                client,
-                instance,
-                folders: None,
-                cache: None,
-            })
-        } else {
-            Err(BuildError::Other(format!(
-                "The pinned versions could not be loaded: {}",
-                problems.join(" ")
-            )))
+        Lock {
+            profile: p.name,
+            fqbn: p.fqbn,
+            platforms: p.platforms.into_iter().map(pin).collect(),
+            libraries: p.libraries.into_iter().map(pin).collect(),
         }
     }
 }

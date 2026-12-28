@@ -5,6 +5,7 @@ use std::collections::HashMap;
 pub struct Properties(HashMap<String, String>);
 
 impl Properties {
+    #[cfg(test)]
     pub(crate) fn new(lines: &[String]) -> Self {
         Properties(
             lines

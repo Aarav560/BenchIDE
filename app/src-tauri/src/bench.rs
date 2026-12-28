@@ -7,14 +7,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bench_build::{
-    BuildError, BuildService, Catalog, Compiler, Diagnostic, Install, Job, LanguageServer, Lock, Section,
-};
+use bench_build::{BuildError, Catalog, Compiler, Diagnostic, Install, Job, LanguageServer, Lock, Section};
 use bench_elf::{Crash, Memory};
 use bench_ports::{Event, PortError, PortManager, Recorder, Recording, Session};
 use bench_stream::{Format, serial_baud};
 use bench_upload::esp::BAUD_RATES;
-use bench_upload::{Build, CliUploader, FlashFile, History, Image, Phase, Report, UploadError, Uploader};
+use bench_upload::{Build, FlashFile, History, Image, PackageUploader, Phase, Report, UploadError};
 use serde::{Deserialize, Serialize};
 
 use crate::boards::{self, Board, Ports};
@@ -38,7 +36,7 @@ pub struct Problem {
     pub diagnostics: Vec<Diagnostic>,
     /// The compiler's own words.
     pub output: String,
-    /// `compiler` or `platform`: what has to be installed first.
+    /// `platform` if support for the board has to be installed first.
     pub missing: Option<&'static str>,
 }
 
@@ -62,6 +60,10 @@ impl From<UploadError> for Problem {
         Problem {
             message: e.to_string(),
             fix: e.fix().map(String::from),
+            output: match e {
+                UploadError::Tool { output, .. } => output,
+                _ => String::new(),
+            },
             ..Problem::default()
         }
     }
@@ -71,14 +73,14 @@ impl From<BuildError> for Problem {
     fn from(e: BuildError) -> Self {
         let mut problem = Problem::from(e.to_string());
         match e {
-            BuildError::NoCompiler => {
-                problem.missing = Some("compiler");
-                problem.fix =
-                    Some("Install Arduino IDE 2, or run “winget install ArduinoSA.CLI”, then try again.".into());
-            }
             BuildError::MissingPlatform(_) => problem.missing = Some("platform"),
             BuildError::Sketch { diagnostics, output } => (problem.diagnostics, problem.output) = (diagnostics, output),
-            BuildError::NotStarted(_) | BuildError::TooBig(_) | BuildError::Other(_) => {}
+            BuildError::Step { output } => {
+                problem.output = output;
+                problem.fix =
+                    Some("Remove the board's package under Libraries and boards, then install it again.".into());
+            }
+            BuildError::TooBig(_) | BuildError::Other(_) => {}
         }
         problem
     }
@@ -147,8 +149,6 @@ pub struct Step {
 pub struct Compiled {
     pub sections: Vec<Section>,
     pub warnings: Vec<Diagnostic>,
-    /// Why `arduino-cli` had to build it, if our own engine could not.
-    pub fallback: Option<String>,
     /// The code had not changed since the last build, so that one was used.
     pub reused: bool,
 }
@@ -178,7 +178,6 @@ struct Ready {
 
 #[derive(Default)]
 struct Builder {
-    service: Option<BuildService>,
     /// The last build. The compiler keeps one folder per sketch, so only this one still exists.
     ready: Option<Ready>,
     /// A compiler that sees only the pinned versions, and the text of the `sketch.yaml` it was made from.
@@ -205,6 +204,8 @@ pub struct Bench {
     latest: AtomicU64,
     catalog: Mutex<Option<Catalog>>,
     language: tokio::sync::Mutex<Option<LanguageServer>>,
+    /// The newest language server asked for.
+    asked: AtomicU64,
     pub store: Store,
     data: PathBuf,
 }
@@ -231,6 +232,7 @@ impl Bench {
             latest: AtomicU64::new(0),
             catalog: Mutex::default(),
             language: tokio::sync::Mutex::default(),
+            asked: AtomicU64::new(0),
             store: Store::load(&data.join("settings.json")),
             data,
         }
@@ -378,33 +380,21 @@ impl Bench {
             })
         };
         step(0.0);
-        let mut compiler = match &work.profile {
+        let compiler = match &work.profile {
             Some(profile) => self.pinned(builder, &work.sketch, profile, |_| {}).await?,
-            None => self.service(builder).await?.compiler(),
+            None => self.catalog()?.compiler(),
         };
-        if self.store.get().cli_builds {
-            compiler = compiler.with_cli();
-        }
-        let result = compiler.compile(&job, |p| step(p / 100.0)).await;
-        if result
-            .as_ref()
-            .is_err_and(|e| matches!(e, BuildError::Other(m) if m.contains("transport")))
-        {
-            // The daemon died; the next build starts a new one.
-            (builder.service, builder.pinned) = (None, None);
-            *lock(&self.catalog) = None;
-        }
-        let built = result?;
+        let built = compiler.compile(&job, |p| step(p / 100.0)).await?;
         let image = Image::read(
             &job.fqbn,
             &job.sketch,
             &built.folder,
             built.properties.upload_arguments().as_deref(),
+            || Ok::<_, Problem>(compiler.tools(&job.fqbn, None)?),
         )?;
         let compiled = Compiled {
             sections: built.sections,
             warnings: built.warnings,
-            fallback: built.fallback,
             reused: false,
         };
         let ready = Ready {
@@ -419,54 +409,37 @@ impl Bench {
         Ok(ready)
     }
 
-    /// Chooses between our own compiling and that of `arduino-cli`.
-    pub async fn set_cli_builds(&self, on: bool) -> Result<(), String> {
-        self.builder.lock().await.ready = None;
-        self.store.change(|s| s.cli_builds = on)
-    }
-
     /// Installs support for a board. Only called after the user agreed to the download.
     pub async fn install(&self, fqbn: &str, on_step: impl FnMut(Install)) -> Result<(), Problem> {
         let mut builder = self.builder.lock().await;
         builder.ready = None;
-        Ok(self.service(&mut builder).await?.install(fqbn, on_step).await?)
-    }
-
-    async fn service<'a>(&self, builder: &'a mut Builder) -> Result<&'a mut BuildService, Problem> {
-        if builder.service.is_none() {
-            let cli = bench_build::find_cli().ok_or(BuildError::NoCompiler)?;
-            let mut service = BuildService::start(&cli, None).await?;
-            // The ESP32's list is always there, so that its boards can be found by searching.
-            let mut lists = self.store.get().board_lists;
-            lists.push(ESP32_LIST.into());
-            service
-                .add_indexes(&lists.iter().map(String::as_str).collect::<Vec<_>>())
-                .await?;
-            service.reload().await?;
-            *lock(&self.catalog) = Some(service.catalog());
-            builder.service = Some(service);
-        }
-        builder.service.as_mut().ok_or_else(|| BuildError::NoCompiler.into())
+        Ok(self.catalog()?.install(fqbn, on_step).await?)
     }
 
     // ---- boards, libraries and pinned versions
 
-    /// For looking things up. It does not wait for a running build, except to start the service.
-    pub async fn catalog(&self) -> Result<Catalog, Problem> {
-        if let Some(catalog) = lock(&self.catalog).clone() {
-            return Ok(catalog);
+    /// For looking things up. It does not wait for a running build.
+    pub fn catalog(&self) -> Result<Catalog, Problem> {
+        let mut kept = lock(&self.catalog);
+        if let Some(catalog) = &*kept {
+            return Ok(catalog.clone());
         }
-        let mut builder = self.builder.lock().await;
-        Ok(self.service(&mut builder).await?.catalog())
+        // The ESP32's list is always there, so that its boards can be found by searching.
+        let mut lists = self.store.get().board_lists;
+        lists.push(ESP32_LIST.into());
+        Ok(kept.insert(bench_build::open(None, &lists)?).clone())
     }
 
     /// Installs, removes or updates something. Only called after the user agreed to it.
     pub async fn change(&self, change: Change, on_step: impl FnMut(Install)) -> Result<(), Problem> {
         let mut builder = self.builder.lock().await;
         builder.ready = None;
-        let service = self.service(&mut builder).await?;
+        let service = self.catalog()?;
         match change {
-            Change::Update => service.update(on_step).await,
+            Change::Update => match service.update(on_step).await?.join("\n") {
+                problems if problems.is_empty() => Ok(()),
+                problems => Err(BuildError::Other(problems)),
+            },
             Change::AddLibrary { id, version } => service.install_library(&id, &version, on_step).await,
             Change::RemoveLibrary { id } => service.remove_library(&id).await,
             Change::AddFrom { source } => service.install_from(&source).await,
@@ -485,10 +458,14 @@ impl Bench {
                     .into(),
             );
         }
-        let mut builder = self.builder.lock().await;
-        let service = self.service(&mut builder).await?;
-        service.add_indexes(&[url]).await?;
-        service.update(|_| {}).await?;
+        let mut catalog = self.catalog()?;
+        catalog.add_list(url);
+        // The other lists may fail for reasons of their own.
+        let problems = catalog.update(|_| {}).await?;
+        if let Some(problem) = problems.into_iter().find(|p| p.contains(url)) {
+            return Err(problem.into());
+        }
+        *lock(&self.catalog) = Some(catalog);
         self.store.change(|s| {
             if !s.board_lists.iter().any(|u| u == url) {
                 s.board_lists.push(url.into());
@@ -511,7 +488,7 @@ impl Bench {
         {
             return Ok(compiler.clone());
         }
-        let compiler = self.service(builder).await?.pinned(sketch, profile, on_step).await?;
+        let compiler = self.catalog()?.pinned(sketch, profile, on_step).await?;
         builder.pinned = Some((sketch.into(), text, compiler.clone()));
         Ok(compiler)
     }
@@ -567,15 +544,19 @@ impl Bench {
     pub async fn program(&self, work: &Work, programmer: &str) -> Result<(), Problem> {
         let mut builder = self.builder.lock().await;
         let build = self.build(&mut builder, work, |_| {}).await?.folder;
-        self.with_programmer(&work.port, &work.fqbn, build, programmer, |cli, session| {
-            cli.upload(session, &mut |_| {}).map(drop)
-        })
+        self.with_programmer(
+            &work.port,
+            &work.fqbn,
+            elf(&build, &work.sketch),
+            programmer,
+            PackageUploader::program,
+        )
         .await
     }
 
     /// Changes fuses. The window asks twice before it calls this.
     pub async fn burn_bootloader(&self, port: &str, fqbn: &str, programmer: &str) -> Result<(), Problem> {
-        self.with_programmer(port, fqbn, PathBuf::new(), programmer, CliUploader::burn_bootloader)
+        self.with_programmer(port, fqbn, PathBuf::new(), programmer, PackageUploader::burn_bootloader)
             .await
     }
 
@@ -583,21 +564,21 @@ impl Bench {
         &self,
         port: &str,
         fqbn: &str,
-        build: PathBuf,
+        program: PathBuf,
         programmer: &str,
-        act: impl FnOnce(&CliUploader, &Session) -> Result<(), UploadError> + Send + 'static,
+        act: impl FnOnce(&PackageUploader, &Session) -> Result<(), UploadError> + Send + 'static,
     ) -> Result<(), Problem> {
         let session = self.session(port)?;
         if boards::is_simulated(session.port()) {
             return Err("The simulated board has no programmer.".to_string().into());
         }
-        let cli = CliUploader {
-            cli: bench_build::find_cli().ok_or(BuildError::NoCompiler)?,
-            fqbn: fqbn.into(),
-            build,
-            programmer: Some(programmer.into()),
+        let uploader = PackageUploader {
+            tools: self.catalog()?.compiler().tools(fqbn, Some(programmer))?,
+            board: fqbn.into(),
+            build: program.parent().unwrap_or(Path::new("")).into(),
+            project: program.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
         };
-        tokio::task::spawn_blocking(move || act(&cli, &session))
+        tokio::task::spawn_blocking(move || act(&uploader, &session))
             .await
             .map_err(|e| e.to_string())??;
         Ok(())
@@ -605,31 +586,31 @@ impl Bench {
 
     // ---- the language server
 
-    /// Starts it for one board, replacing the one before. `false` when it is not installed.
+    /// Starts it for one board and sketch, replacing the one before. `false` when it is not installed, or when another
+    /// was asked for in the meantime.
     pub async fn start_language(
         &self,
         fqbn: &str,
+        sketch: &Path,
         send: impl FnMut(String) -> bool + Send + 'static,
     ) -> Result<bool, Problem> {
-        *self.language.lock().await = None;
-        let find = bench_build::find_tool;
-        let (Some(server), Some(clangd)) = (find("arduino-language-server"), find("clangd")) else {
+        let ticket = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut language = self.language.lock().await;
+        *language = None;
+        let Some(clangd) = bench_build::find_tool("clangd") else {
             return Ok(false);
         };
-        let style = self.data.join("clang-format.yaml");
-        fs::create_dir_all(&self.data)
-            .and_then(|()| fs::write(&style, STYLE))
-            .map_err(|e| e.to_string())?;
-        let mut builder = self.builder.lock().await;
-        let service = self.service(&mut builder).await?;
-        let started = LanguageServer::start(&server, &clangd, &style, service, fqbn, send).await?;
-        *self.language.lock().await = Some(started);
+        if self.asked.load(Ordering::Relaxed) != ticket {
+            return Ok(false);
+        }
+        let started = LanguageServer::start(&clangd, STYLE, &self.catalog()?, fqbn, sketch, send).await?;
+        *language = Some(started);
         Ok(true)
     }
 
     pub async fn tell_language(&self, message: &str) -> Result<(), Problem> {
-        match &mut *self.language.lock().await {
-            Some(server) => server.send(message).await.map_err(|e| e.to_string().into()),
+        match &*self.language.lock().await {
+            Some(server) => Ok(server.send(message)?),
             None => Err("The language server is not running.".to_string().into()),
         }
     }
@@ -642,7 +623,7 @@ impl Bench {
         work: &Work,
         on_step: impl Fn(Step) + Send + Clone + 'static,
     ) -> Result<Uploaded, Problem> {
-        // Held until the end: `arduino-cli` may read the build folder while uploading.
+        // Held until the end: a package's tool reads the build folder while uploading.
         let mut builder = self.builder.lock().await;
         let ready = self.build(&mut builder, work, on_step.clone()).await?;
         self.flash(work, ready.image, Some(elf(&ready.folder, &work.sketch)), on_step)
@@ -757,7 +738,7 @@ impl Bench {
                 .flatten()
                 .and_then(|b| stored(&history, &b).ok())
                 .unwrap_or_default();
-            let uploader = image.uploader(&fqbn, previous, fastest, bench_build::find_cli)?;
+            let uploader = image.uploader(&fqbn, previous, fastest)?;
             let report = uploader.upload(&session, &mut |p| {
                 on_step(Step {
                     phase: phase(p.phase),
@@ -1006,9 +987,16 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_compiler_says_how_to_get_one() {
-        let problem = Problem::from(BuildError::NoCompiler);
-        assert_eq!(problem.missing, Some("compiler"));
-        assert!(problem.fix.unwrap().contains("winget"));
+    fn a_failed_tool_shows_all_it_said() {
+        let problem = Problem::from(UploadError::Tool {
+            name: "avrdude".into(),
+            message: "programmer is not responding".into(),
+            output: "line 1\nline 2".into(),
+        });
+        assert_eq!(
+            problem.message,
+            "avrdude could not upload: programmer is not responding"
+        );
+        assert_eq!(problem.output, "line 1\nline 2");
     }
 }

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 /// Properties in the order of the file: the first option in a board's menu is its default.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Map {
     order: Vec<String>,
     values: HashMap<String, String>,

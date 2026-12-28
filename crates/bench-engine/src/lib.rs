@@ -13,13 +13,16 @@ mod props;
 mod prototypes;
 mod sketch;
 pub mod store;
+pub mod upload;
 mod version;
 
-pub use build::{Built, Job, build};
+pub use build::{Built, Job, Reading, build, read};
 pub use config::{Config, Profile, Wanted};
 pub use gcc::Diagnostic;
 pub use hardware::{Board, Folders, Pins};
 pub use props::{Map, foreign, split};
+pub use prototypes::Insertion;
+pub use sketch::Sketch;
 pub use version::compare;
 
 /// Where compiled files are kept. All of it can be made again.

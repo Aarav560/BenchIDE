@@ -121,39 +121,60 @@ impl Sketch {
         self.parts.iter().map(|p| p.path.as_str()).collect()
     }
 
+    /// The other files, relative to the folder.
+    pub fn others(&self) -> impl Iterator<Item = &Path> {
+        self.others.iter().map(|(path, _)| path.as_path())
+    }
+
     /// All `.ino` files as one C++ file. Messages about it name the original files and lines.
     pub fn merged(&self, insertions: &[Insertion]) -> String {
+        self.lined(insertions).0
+    }
+
+    /// The merged file, and for each of its lines the number of the tab and the line there, both from 0.
+    pub fn lined(&self, insertions: &[Insertion]) -> (String, Vec<Option<(usize, usize)>>) {
         let mut out = String::new();
+        let mut places = Vec::new();
         if !self.included {
             out.push_str("#include <Arduino.h>\n");
+            places.push(None);
         }
         // Writing to a String cannot fail.
-        for part in &self.parts {
+        for (tab, part) in self.parts.iter().enumerate() {
             let name = quoted(&part.path);
             let _ = writeln!(out, "#line 1 {name}");
+            places.push(None);
             for (index, line) in part.lines.iter().enumerate() {
                 let number = index + 1;
                 let mut any = false;
                 for i in insertions.iter().filter(|i| i.file == part.path && i.line == number) {
                     let _ = writeln!(out, "#line {} {}\n{}", i.from.1, quoted(&i.from.0), i.text);
+                    places.extend(i.text.split('\n').map(|_| None).chain([None]));
                     any = true;
                 }
                 if any {
                     let _ = writeln!(out, "#line {number} {name}");
+                    places.push(None);
                 }
                 out.push_str(line);
                 out.push('\n');
+                places.push(Some((tab, index)));
             }
         }
-        out
+        (out, places)
     }
 
-    /// Writes the other files to `to`, where the merged file goes, and returns the ones to compile.
-    pub fn copy(&self, to: &Path) -> Result<Vec<PathBuf>, Error> {
+    /// Writes the other files to `to`, where the merged file goes, and returns the ones to compile. With `named`,
+    /// messages about them name the originals.
+    pub fn copy(&self, to: &Path, named: bool) -> Result<Vec<PathBuf>, Error> {
         let mut compiled = Vec::new();
         for (relative, text) in &self.others {
             let path = to.join(relative);
-            let mut out = format!("#line 1 {}\n", quoted(&self.folder.join(relative).to_string_lossy())).into_bytes();
+            let mut out = Vec::new();
+            if named {
+                let original = self.folder.join(relative);
+                out = format!("#line 1 {}\n", quoted(&original.to_string_lossy())).into_bytes();
+            }
             out.extend(text);
             write(&path, &out)?;
             if is_source(&path) {
@@ -301,11 +322,14 @@ mod tests {
             "#include <Arduino.h>\n#line 1 \"/a.ino\"\nint a;\n#line 1 \"/B.ino\"\nint b;\n#line 1 \"/c.ino\"\nint c;\n"
         );
         assert_eq!(
-            sketch.copy(&build).unwrap(),
+            sketch.copy(&build, true).unwrap(),
             [build.join("d.cpp"), build.join("src/in/e.c")]
         );
         fs::remove_file(folder.join("d.cpp")).unwrap();
-        Sketch::read(&folder, &HashMap::new()).unwrap().copy(&build).unwrap();
+        Sketch::read(&folder, &HashMap::new())
+            .unwrap()
+            .copy(&build, true)
+            .unwrap();
         assert!(!build.join("d.cpp").exists() && build.join("src/in/e.c").exists());
         fs::remove_dir_all(folder.parent().unwrap()).unwrap();
     }

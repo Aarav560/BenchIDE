@@ -6,11 +6,11 @@ export interface SourceFile { name: string; text: string }
 export interface Sketch { folder: string; name: string; files: SourceFile[] }
 export interface Board { port: string; fqbn: string | null; name: string; simulated: boolean; /** Chosen without being plugged in: code can be checked for it, not uploaded. */ away?: boolean }
 export interface Diagnostic { error: boolean; message: string; file: string; line: number; column: number }
-export interface Problem { message: string; fix: string | null; diagnostics: Diagnostic[]; output: string; missing: 'compiler' | 'platform' | null }
+export interface Problem { message: string; fix: string | null; diagnostics: Diagnostic[]; output: string; missing: 'platform' | null }
 export interface Work { sketch: string; fqbn: string; port: string; speed: number | null; files: Record<string, string>; profile: string | null }
 export interface Step { phase: string; part: number }
 export interface Section { name: string; size: number; max: number }
-export interface Compiled { sections: Section[]; warnings: Diagnostic[]; fallback: string | null; reused: boolean }
+export interface Compiled { sections: Section[]; warnings: Diagnostic[]; reused: boolean }
 export interface Uploaded { board: string; size: number; written: number | null; repaired: number; seconds: number; baud: number; simulated: boolean }
 export interface Install { label: string; done: number; total: number }
 export interface Build { id: number; time: number; board: string }
@@ -51,7 +51,7 @@ export interface Frame { address: number; function: string; file: string; line: 
 export interface Crash { reason: string; meaning: string; frames: Frame[]; same_program: boolean | null; partial: boolean }
 export interface Memory { symbols: { name: string; from: string; flash: number; ram: number }[]; sources: [name: string, flash: number, ram: number][] }
 export interface Call { id: number; tool: string; arguments: Record<string, unknown> }
-export interface Hello { ui: unknown; known: [string, string][]; warnings: string; cli_builds: boolean; board_lists: string[] }
+export interface Hello { ui: unknown; known: [string, string][]; warnings: string; board_lists: string[] }
 
 function channel<T>(onmessage: (message: T) => void): Channel<T> {
   const c = new Channel<T>();
@@ -63,7 +63,6 @@ type On<T> = (message: T) => void;
 export const backend = {
   hello: () => invoke<Hello>('hello'),
   remember: (ui: unknown) => invoke<void>('remember', { ui }),
-  setCliBuilds: (on: boolean) => invoke<void>('set_cli_builds', { on }),
   setWarnings: (level: string) => invoke<void>('set_warnings', { level }),
 
   boards: () => invoke<Board[]>('boards'),
@@ -111,7 +110,7 @@ export const backend = {
   pin: (work: Work, on: On<Install>) => invoke<Lock>('pin', { work, onStep: channel(on) }),
   unpin: (sketch: string) => invoke<void>('unpin', { sketch }),
 
-  startLanguage: (fqbn: string, on: On<string>) => invoke<boolean>('start_language', { fqbn, onMessage: channel(on) }),
+  startLanguage: (fqbn: string, sketch: string, on: On<string>) => invoke<boolean>('start_language', { fqbn, sketch, onMessage: channel(on) }),
   tellLanguage: (message: string) => invoke<void>('tell_language', { message }),
 
   panels: () => invoke<PanelInfo[]>('panels'),

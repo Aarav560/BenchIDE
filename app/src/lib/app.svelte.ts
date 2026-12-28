@@ -86,7 +86,6 @@ class App {
   worn = $state(0);
   private wearing = '';
   warnings = $state('');
-  cliBuilds = $state(false);
   boardLists = $state.raw<string[]>([]);
   status = $state('');
   action = $state.raw<Action | null>(null);
@@ -156,9 +155,8 @@ class App {
   // ---- start and settings
 
   async start() {
-    const { ui, known, warnings, cli_builds, board_lists } = await backend.hello();
+    const { ui, known, warnings, board_lists } = await backend.hello();
     this.known = known;
-    this.cliBuilds = cli_builds;
     this.warnings = warnings || 'default';
     this.boardLists = board_lists;
     type Old = Saved & { tool?: View };
@@ -1054,7 +1052,6 @@ class App {
         this.built++;
         const flash = compiled?.sections[0];
         if (flash) note = `${flash.size.toLocaleString('en')} bytes, ${Math.round((100 * flash.size) / flash.max)}% of flash`;
-        if (compiled?.fallback) note += ', by arduino-cli because BenchIDE could not build it';
         if (compiled?.warnings.length) {
           this.mark(s, { diagnostics: compiled.warnings, output: compiled.warnings.map((w) => `${w.file}:${w.line}: ${w.message}`).join('\n') });
           note += `, ${compiled.warnings.length} ${compiled.warnings.length === 1 ? 'warning' : 'warnings'}`;
@@ -1062,7 +1059,7 @@ class App {
       } catch (e) {
         const p = problem(e);
         if (!(board.simulated && p.missing && mode !== 'verify')) return this.refuse(s, p, mode), false;
-        note = `Your code was not compiled: ${p.missing === 'compiler' ? 'arduino-cli is not installed' : `support for ${board.name} is not installed`}.`;
+        note = `Your code was not compiled: support for ${board.name} is not installed.`;
       }
       if (mode === 'verify') return this.say(`Compiled: ${note || 'done'}.`), true;
       if (board.away) return this.say(`Compiled for ${board.name}: ${note || 'done'}. Plug one in to upload.`, { label: 'Not listed?', run: () => void this.helpFind() }), false;
@@ -1114,7 +1111,7 @@ class App {
     }
     if (first) return this.say(`${not} ${first.message}, in ${first.file.split('/').pop()}.`, output);
     if (p.missing === 'platform') return this.say(p.message, { label: 'Install it', run: () => void this.install(mode) });
-    this.fail(p, p.missing === 'compiler' ? { label: 'Try again', run: () => void this.run(mode) } : output);
+    this.fail(p, output);
   }
 
   /** Installs support for the chosen board, then goes on with what needed it. */

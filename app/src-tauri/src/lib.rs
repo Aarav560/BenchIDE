@@ -39,7 +39,6 @@ struct Hello {
     ui: serde_json::Value,
     known: Vec<(&'static str, &'static str)>,
     warnings: String,
-    cli_builds: bool,
     board_lists: Vec<String>,
 }
 
@@ -50,7 +49,6 @@ fn hello(bench: App) -> Hello {
         ui: settings.ui,
         known: boards::KNOWN.to_vec(),
         warnings: settings.warnings,
-        cli_builds: settings.cli_builds,
         board_lists: settings.board_lists,
     }
 }
@@ -165,11 +163,6 @@ async fn roll_back(bench: App<'_>, work: Work, id: u64, on_step: Channel<Step>) 
 }
 
 #[tauri::command]
-async fn set_cli_builds(bench: App<'_>, on: bool) -> Result<()> {
-    Ok(bench.set_cli_builds(on).await?)
-}
-
-#[tauri::command]
 fn set_warnings(bench: App, level: String) -> Result<()> {
     Ok(bench.store.change(|s| s.warnings = level)?)
 }
@@ -183,18 +176,18 @@ fn add_file(folder: PathBuf, name: String) -> Result<Sketch> {
 /// Every board of the installed packages.
 #[tauri::command]
 async fn all_boards(bench: App<'_>) -> Result<Vec<(String, String)>> {
-    Ok(bench.catalog().await?.boards().await?)
+    Ok(bench.catalog()?.boards().await?)
 }
 
 #[tauri::command]
 async fn board_details(bench: App<'_>, fqbn: String) -> Result<BoardDetails> {
-    Ok(bench.catalog().await?.details(&fqbn).await?)
+    Ok(bench.catalog()?.details(&fqbn).await?)
 }
 
 /// Without words, the libraries that are installed.
 #[tauri::command]
 async fn libraries(bench: App<'_>, words: String, fqbn: String) -> Result<Vec<Package>> {
-    let mut catalog = bench.catalog().await?;
+    let catalog = bench.catalog()?;
     Ok(if words.trim().is_empty() {
         catalog.libraries(&fqbn).await?
     } else {
@@ -204,12 +197,12 @@ async fn libraries(bench: App<'_>, words: String, fqbn: String) -> Result<Vec<Pa
 
 #[tauri::command]
 async fn board_packages(bench: App<'_>, words: String) -> Result<Vec<Package>> {
-    Ok(bench.catalog().await?.search_platforms(&words).await?)
+    Ok(bench.catalog()?.search_platforms(&words).await?)
 }
 
 #[tauri::command]
 async fn dependencies(bench: App<'_>, name: String, version: String) -> Result<Vec<Dependency>> {
-    Ok(bench.catalog().await?.dependencies(&name, &version).await?)
+    Ok(bench.catalog()?.dependencies(&name, &version).await?)
 }
 
 #[tauri::command]
@@ -224,7 +217,7 @@ async fn add_list(bench: App<'_>, url: String) -> Result<()> {
 
 #[tauri::command]
 async fn examples(bench: App<'_>, fqbn: String) -> Result<Vec<Example>> {
-    Ok(bench.catalog().await?.examples(&fqbn).await?)
+    Ok(bench.catalog()?.examples(&fqbn).await?)
 }
 
 #[tauri::command(async)]
@@ -238,7 +231,7 @@ async fn pinned(bench: App<'_>, sketch: PathBuf) -> Result<Option<Lock>> {
     if !sketch.join("sketch.yaml").is_file() {
         return Ok(None);
     }
-    Ok(bench.catalog().await?.lock(&sketch).await?)
+    Ok(bench.catalog()?.lock(&sketch).await?)
 }
 
 #[tauri::command]
@@ -274,8 +267,10 @@ async fn burn_bootloader(bench: App<'_>, port: String, fqbn: String, programmer:
 }
 
 #[tauri::command]
-async fn start_language(bench: App<'_>, fqbn: String, on_message: Channel<String>) -> Result<bool> {
-    bench.start_language(&fqbn, move |m| on_message.send(m).is_ok()).await
+async fn start_language(bench: App<'_>, fqbn: String, sketch: PathBuf, on_message: Channel<String>) -> Result<bool> {
+    bench
+        .start_language(&fqbn, &sketch, move |m| on_message.send(m).is_ok())
+        .await
 }
 
 #[tauri::command]
@@ -348,7 +343,7 @@ fn panel_stamp(bench: App, id: String) -> u64 {
 /// Panels that installed libraries bring along. They are offered and never added by themselves.
 #[tauri::command]
 async fn library_panels(bench: App<'_>) -> Result<Vec<(String, PathBuf)>> {
-    let folders = bench.catalog().await?.library_folders().await?;
+    let folders = bench.catalog()?.library_folders().await?;
     let with = |(name, folder): (String, PathBuf)| {
         let folder = folder.join("extras").join("panel");
         folder.join("panel.json").is_file().then_some((name, folder))
@@ -552,7 +547,6 @@ pub fn run() {
             builds,
             roll_back,
             set_warnings,
-            set_cli_builds,
             add_file,
             all_boards,
             board_details,

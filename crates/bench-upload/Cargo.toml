@@ -1,6 +1,6 @@
 [package]
 name = "bench-upload"
-description = "Uploads to Uno and ESP32, with arduino-cli as the fallback for other boards"
+description = "Uploads to Uno and ESP32, and runs the tools of other boards' packages"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bench-engine.workspace = true
 bench-ports.workspace = true
 serde.workspace = true
 serde_json.workspace = true

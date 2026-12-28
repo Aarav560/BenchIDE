@@ -16,8 +16,9 @@ use crate::gcc::{self, Diagnostic};
 use crate::hardware::{Board, Folders, Platform, folders};
 use crate::library::{self, Library, Place, Precompiled};
 use crate::props::{Map, split};
+use crate::prototypes::{self, Insertion};
 use crate::sketch::{Sketch, extension, is_source, sources, write};
-use crate::{Error, Section, prototypes};
+use crate::{Error, Section};
 
 /// What to build.
 #[derive(Debug, Clone, Default)]
@@ -52,6 +53,98 @@ const LONGEST: usize = 30_000;
 
 /// Builds a sketch. Setting `stop` ends it soon after. `on_progress` gets a number from 0 to 1.
 pub fn build(at: &Folders, job: &Job, stop: &AtomicBool, on_progress: &(dyn Fn(f32) + Sync)) -> Result<Built, Error> {
+    let mut b = begin(at, job, stop, on_progress)?;
+    b.hooks("prebuild")?;
+    on_progress(0.05);
+    let sources = b.sketch.copy(&b.folder.join("sketch"), true)?;
+    let libraries = b.discover(at, &sources)?;
+    on_progress(0.2);
+    let mut objects = b.compile_sketch(&sources, &libraries)?;
+    on_progress(0.35);
+    objects.extend(b.compile_libraries(&libraries)?);
+    on_progress(0.6);
+    let (variant, archive) = b.compile_core(&job.cache)?;
+    objects.extend(variant);
+    on_progress(0.8);
+    b.link(&objects, &archive)?;
+    on_progress(0.95);
+    let sections = b.sizes()?;
+    on_progress(1.0);
+
+    let output = std::mem::take(&mut *b.output.lock().unwrap_or_else(PoisonError::into_inner));
+    Ok(Built {
+        warnings: gcc::diagnostics(&output, &b.main)
+            .into_iter()
+            .filter(|d| !d.error)
+            .collect(),
+        folder: b.folder,
+        properties: b.properties,
+        sections,
+        core: b.board.core,
+        board: b.board.platform,
+        libraries,
+    })
+}
+
+/// What a program needs that reads the sketch as the compiler does.
+#[derive(Debug)]
+pub struct Reading {
+    /// Holds copies of the sketch's files.
+    pub folder: PathBuf,
+    /// The merged `.ino` files.
+    pub main: PathBuf,
+    /// Declarations that the merged file needs.
+    pub insertions: Vec<Insertion>,
+    /// Each file of the sketch with a command for clang.
+    pub commands: Vec<(PathBuf, Vec<String>)>,
+}
+
+/// Finds the libraries of a sketch and the commands that would compile it. Mistakes in the sketch do not stop this.
+pub fn read(at: &Folders, job: &Job, stop: &AtomicBool) -> Result<Reading, Error> {
+    let sketch = std::path::absolute(&job.sketch)?;
+    let mut job = job.clone();
+    job.folder = Some(job.cache.join("language").join(hash(&(sketch, &job.fqbn))));
+    let mut b = begin(at, &job, stop, &|_| {})?;
+    b.patient = true;
+    b.hooks("prebuild")?;
+    let folder = b.folder.join("sketch");
+    b.sketch.copy(&folder, false)?;
+    let sources: Vec<PathBuf> = b.sketch.others().map(|f| folder.join(f)).collect();
+    let compiled: Vec<PathBuf> = sources.iter().filter(|p| is_source(p)).cloned().collect();
+    let libraries = b.discover(at, &compiled)?;
+    let text = fs::read(folder.join(format!("{}.cpp.ii", b.sketch.main))).unwrap_or_default();
+    let insertions = prototypes::missing(&String::from_utf8_lossy(&text), &b.sketch.tabs());
+    let main = folder.join(format!("{}.cpp", b.sketch.main));
+    let includes = b.includes(&libraries);
+    let mut commands = Vec::new();
+    for source in std::iter::once(main.clone()).chain(sources) {
+        // A header is read as part of the C++ files.
+        let kind = if is_source(&source) { extension(&source) } else { "cpp" };
+        if kind == "S" {
+            continue;
+        }
+        let unit = Unit {
+            object: beside(&source, ".o"),
+            source: source.clone(),
+        };
+        let command = b.command(&b.recipe(kind, &includes)?, &unit);
+        commands.push((unit.source.clone(), b.for_clang(&command, kind == "c", &unit.source)?));
+    }
+    Ok(Reading {
+        folder,
+        main,
+        insertions,
+        commands,
+    })
+}
+
+/// Reads everything, and makes the folder for the build.
+fn begin<'a>(
+    at: &Folders,
+    job: &Job,
+    stop: &'a AtomicBool,
+    on_progress: &'a (dyn Fn(f32) + Sync),
+) -> Result<Build<'a>, Error> {
     let board = Board::load(at, &job.fqbn)?;
     let sketch_folder = std::path::absolute(&job.sketch)?;
     let sketch = Sketch::read(&sketch_folder, &job.unsaved)?;
@@ -94,7 +187,7 @@ pub fn build(at: &Folders, job: &Job, stop: &AtomicBool, on_progress: &(dyn Fn(f
         properties.set(&format!("extra.time.{key}"), value.to_string());
     }
 
-    let mut b = Build {
+    Ok(Build {
         main: sketch_folder.join(&sketch.main),
         sketch,
         board,
@@ -104,37 +197,49 @@ pub fn build(at: &Folders, job: &Job, stop: &AtomicBool, on_progress: &(dyn Fn(f
         on_progress,
         times: Mutex::default(),
         output: Mutex::default(),
-    };
-    b.hooks("prebuild")?;
-    on_progress(0.05);
-    let sources = b.sketch.copy(&b.folder.join("sketch"))?;
-    let libraries = b.discover(at, &sources)?;
-    on_progress(0.2);
-    let mut objects = b.compile_sketch(&sources, &libraries)?;
-    on_progress(0.35);
-    objects.extend(b.compile_libraries(&libraries)?);
-    on_progress(0.6);
-    let (variant, archive) = b.compile_core(&job.cache)?;
-    objects.extend(variant);
-    on_progress(0.8);
-    b.link(&objects, &archive)?;
-    on_progress(0.95);
-    let sections = b.sizes()?;
-    on_progress(1.0);
-
-    let output = std::mem::take(&mut *b.output.lock().unwrap_or_else(PoisonError::into_inner));
-    Ok(Built {
-        warnings: gcc::diagnostics(&output, &b.main)
-            .into_iter()
-            .filter(|d| !d.error)
-            .collect(),
-        folder: b.folder,
-        properties: b.properties,
-        sections,
-        core: b.board.core,
-        board: b.board.platform,
-        libraries,
+        patient: false,
+        _lock: lock,
     })
+}
+
+/// Reads what `gcc -E -dM -v` prints: the names it defines, and the folders where it looks for headers.
+fn own_words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let target = text
+        .lines()
+        .find_map(|l| l.strip_prefix("Target: "))
+        .unwrap_or_default();
+    // clang has no idea of some chips. A plain 32-bit machine comes close: what the compiler defines follows below.
+    let known = ["avr", "arm", "riscv32"].iter().any(|t| target.starts_with(t));
+    words.push(format!(
+        "--target={}",
+        if known { target } else { "i386-unknown-none-elf" }
+    ));
+    words.push("-nostdinc".into());
+    words.push("-ferror-limit=0".into());
+    // What the compiler was told about the chip, such as `-mmcu=atmega328p`, shows in the names it defines.
+    let chip = [
+        "__AVR", "__avr", "__ARM", "__arm", "__thumb", "__riscv", "__xtensa", "__XTENSA", "__XCHAL",
+    ];
+    words.extend(
+        text.lines()
+            .filter_map(|l| l.strip_prefix("#define ")?.split_once(' '))
+            .filter(|(name, _)| !name.contains('(') && chip.iter().any(|c| name.starts_with(c)))
+            .map(|(name, value)| format!("-D{name}={value}")),
+    );
+    let folders = text
+        .lines()
+        .skip_while(|l| !l.starts_with("#include <...>"))
+        .skip(1)
+        .take_while(|l| l.starts_with(' '));
+    for folder in folders {
+        let folder = folder.trim();
+        // `..` in a path hides that two paths are the same.
+        let folder = fs::canonicalize(folder).map_or_else(|_| folder.into(), |p| p.to_string_lossy().into_owned());
+        words.push("-isystem".into());
+        words.push(folder.strip_prefix(r"\\?\").map_or(folder.clone(), String::from));
+    }
+    words
 }
 
 fn hash(value: &impl Hash) -> String {
@@ -145,7 +250,10 @@ fn hash(value: &impl Hash) -> String {
 
 /// Deletes what was not used for a month. Only folders that we made, which hold our stamp.
 fn prune(cache: &Path) {
-    for old in ["sketches", "cores"].iter().flat_map(|f| folders(&cache.join(f))) {
+    for old in ["sketches", "cores", "language"]
+        .iter()
+        .flat_map(|f| folders(&cache.join(f)))
+    {
         let used = fs::metadata(old.join("used.stamp")).and_then(|m| m.modified());
         if used.is_ok_and(|t| t.elapsed().is_ok_and(|age| age > KEEP)) {
             let _ = fs::remove_dir_all(old);
@@ -166,6 +274,9 @@ struct Build<'a> {
     times: Mutex<HashMap<PathBuf, Option<SystemTime>>>,
     /// What the compiler said, for the warnings.
     output: Mutex<String>,
+    /// Whether to go on although a header is nowhere to be found.
+    patient: bool,
+    _lock: fs::File,
 }
 
 /// One source file, and where its result goes.
@@ -453,7 +564,7 @@ impl Build<'_> {
                     libraries.push(library.clone());
                     continue;
                 }
-                if n < own {
+                if n < own && !self.patient {
                     return Err(self.failed(output.clone()));
                 }
             }
@@ -490,6 +601,94 @@ impl Build<'_> {
         let missing = prototypes::missing(&String::from_utf8_lossy(&text), &self.sketch.tabs());
         write(cpp, self.sketch.merged(&missing).as_bytes())?;
         Ok(())
+    }
+
+    /// The same command in words that clang knows, whatever the chip: only what changes the meaning of the code stays, and
+    /// the compiler's own folders and names are spelled out.
+    fn for_clang(&self, command: &[String], c: bool, source: &Path) -> Result<Vec<String>, Error> {
+        let Some((compiler, arguments)) = command.split_first() else {
+            return Ok(Vec::new());
+        };
+        let mut plain = Vec::new();
+        for argument in arguments {
+            match argument
+                .strip_prefix('@')
+                .and_then(|f| fs::read_to_string(self.folder.join(f)).ok())
+            {
+                Some(text) => plain.extend(split(&text.replace('\n', " "))),
+                None => plain.push(argument.clone()),
+            }
+        }
+        let mut kept: Vec<String> = Vec::new();
+        let mut machine: Vec<String> = Vec::new();
+        let mut all = plain.into_iter();
+        while let Some(argument) = all.next() {
+            // These may have their value as the next argument.
+            let pair = [
+                "-I",
+                "-D",
+                "-U",
+                "-isystem",
+                "-iquote",
+                "-idirafter",
+                "-include",
+                "-iprefix",
+                "-imacros",
+            ];
+            if pair.contains(&argument.as_str()) {
+                kept.push(argument);
+                kept.extend(all.next());
+            } else if ["-I", "-D", "-U", "-i", "-std="]
+                .iter()
+                .any(|p| argument.starts_with(p))
+            {
+                if argument.starts_with("-std=") {
+                    machine.push(argument.clone());
+                }
+                kept.push(argument);
+            } else if argument.starts_with("-m") {
+                machine.push(argument);
+            } else if [
+                "-fno-exceptions",
+                "-fno-rtti",
+                "-fexceptions",
+                "-frtti",
+                "-fshort-enums",
+                "-funsigned-char",
+                "-fpermissive",
+            ]
+            .contains(&argument.as_str())
+            {
+                machine.push(argument.clone());
+                kept.push(argument);
+            }
+        }
+        let own = self.own_words(compiler, &machine, c)?;
+        let mut out = vec!["clang".to_string(), if c { "-xc" } else { "-xc++" }.into()];
+        out.extend(own);
+        out.extend(kept);
+        out.push(source.to_string_lossy().into_owned());
+        Ok(out)
+    }
+
+    /// What the compiler knows by itself: its folders and names, as arguments. Asked once and kept.
+    fn own_words(&self, compiler: &str, machine: &[String], c: bool) -> Result<Vec<String>, Error> {
+        let place = self.folder.join("scan");
+        fs::create_dir_all(&place)?;
+        let memory = place.join(format!("words-{}.json", hash(&(compiler, machine, c))));
+        if let Some(old) = fs::read(&memory).ok().and_then(|t| serde_json::from_slice(&t).ok()) {
+            return Ok(old);
+        }
+        let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let mut command = vec![compiler.to_string()];
+        command.extend(machine.iter().cloned());
+        command.extend(["-E", "-dM", "-v", if c { "-xc" } else { "-xc++" }, nowhere].map(String::from));
+        let (good, text) = self.run(&command)?;
+        let words = own_words(&text);
+        if good {
+            fs::write(&memory, serde_json::to_vec(&words).unwrap_or_default())?;
+        }
+        Ok(words)
     }
 
     // Compiling

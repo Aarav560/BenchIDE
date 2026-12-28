@@ -2,19 +2,19 @@
 //! whatever happens. Every byte written is read back or checksummed: verification is
 //! never traded for speed.
 
-mod cli;
 pub mod esp;
 mod hex;
 mod history;
 mod image;
+mod package;
 mod stk500;
 mod uno;
 
-pub use cli::CliUploader;
 pub use esp::{Esp32Uploader, FlashFile, parse_flash_files};
 pub use hex::{HexError, parse_hex};
 pub use history::{Build, History};
 pub use image::Image;
+pub use package::PackageUploader;
 pub use stk500::Timing;
 pub use uno::{UNO_FLASH_END, UnoUploader};
 
@@ -84,8 +84,20 @@ pub enum UploadError {
     ChipMismatch { built_for: String, found: String },
     #[error("{0}")]
     Esp(String),
-    #[error("arduino-cli could not upload: {0}")]
-    Cli(String),
+    /// The tool of a board's package failed.
+    #[error("{name} could not upload: {message}")]
+    Tool {
+        name: String,
+        message: String,
+        /// Everything it said.
+        output: String,
+    },
+    #[error("The board's package lacks its upload tool, {0}.")]
+    NoTool(String),
+    #[error("{0}")]
+    Package(String),
+    #[error("The board did not start its bootloader. Nothing was written.")]
+    NoBootloader,
     #[error("{0} is a simulated port, which this uploader cannot use.")]
     Simulated(String),
     #[error("{0}")]
@@ -110,6 +122,10 @@ impl UploadError {
             }
             UploadError::VerifyFailed { .. } => {
                 "Upload once more. If it fails at the same address again, that part of the chip's memory is worn out."
+            }
+            UploadError::NoTool(_) => "Remove the board's package under Libraries and boards, then install it again.",
+            UploadError::NoBootloader => {
+                "Press the board's reset button twice, quickly. Then pick the port that appears, and run again."
             }
             UploadError::BadFile(_) => "Compile again. If that does not help, clear the build cache.",
             _ => return None,

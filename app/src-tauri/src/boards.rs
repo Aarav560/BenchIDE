@@ -9,7 +9,7 @@ use serde::Serialize;
 /// The port name of the board that exists only in memory.
 pub const SIMULATOR: &str = "Simulator";
 
-/// Boards offered in the picker. Uno and ESP32 use our own uploaders, the others `arduino-cli`.
+/// Boards offered in the picker. Uno and ESP32 use our own uploaders, the others the tool of their package.
 pub const KNOWN: [(&str, &str); 8] = [
     ("arduino:avr:uno", "Arduino Uno"),
     ("esp32:esp32:esp32", "ESP32"),

@@ -1,15 +1,19 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use crate::{CliUploader, Esp32Uploader, FlashFile, UnoUploader, UploadError, Uploader, parse_flash_files, parse_hex};
+use bench_engine::upload::Tools;
+
+use crate::{
+    Esp32Uploader, FlashFile, PackageUploader, UnoUploader, UploadError, Uploader, parse_flash_files, parse_hex,
+};
 
 /// What an upload needs, read into memory so that a later build cannot change it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Image {
     /// Files at their flash addresses, for our own uploaders.
     Files(Vec<FlashFile>),
-    /// Everything else goes through `arduino-cli` from this folder.
-    Folder(PathBuf),
+    /// Everything else is up to the tool of the board's package.
+    Package(Box<PackageUploader>),
 }
 
 fn is_uno(fqbn: &str) -> bool {
@@ -17,13 +21,24 @@ fn is_uno(fqbn: &str) -> bool {
 }
 
 impl Image {
-    /// Reads a finished build. `arguments` are what the board's platform would hand to its upload tool.
-    pub fn read(fqbn: &str, sketch: &Path, folder: &Path, arguments: Option<&str>) -> Result<Self, UploadError> {
+    /// Reads a finished build. `arguments` are what the board's platform would hand to its upload tool,
+    /// and `tools` is only asked for boards we have no uploader for.
+    pub fn read<E>(
+        fqbn: &str,
+        sketch: &Path,
+        folder: &Path,
+        arguments: Option<&str>,
+        tools: impl FnOnce() -> Result<Tools, E>,
+    ) -> Result<Self, E>
+    where
+        E: From<UploadError>,
+    {
         let named = |path: &Path, e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+        let name = sketch.file_name().unwrap_or_default().to_string_lossy();
         if is_uno(fqbn) {
-            let name = sketch.file_name().unwrap_or_default().to_string_lossy();
             let path = folder.join(format!("{name}.ino.hex"));
-            let data = parse_hex(&fs::read_to_string(&path).map_err(|e| named(&path, e))?)?;
+            let text = fs::read_to_string(&path).map_err(|e| UploadError::from(named(&path, e)))?;
+            let data = parse_hex(&text).map_err(UploadError::from)?;
             return Ok(Image::Files(vec![FlashFile { address: 0, data }]));
         }
         if fqbn.starts_with("esp32:")
@@ -31,21 +46,24 @@ impl Image {
         {
             let read = |(address, path): (u32, PathBuf)| match fs::read(&path) {
                 Ok(data) => Ok(FlashFile { address, data }),
-                Err(e) => Err(named(&path, e).into()),
+                Err(e) => Err(UploadError::from(named(&path, e)).into()),
             };
-            return files.into_iter().map(read).collect::<Result<_, _>>().map(Image::Files);
+            return files.into_iter().map(read).collect::<Result<_, E>>().map(Image::Files);
         }
-        Ok(Image::Folder(folder.to_path_buf()))
+        Ok(Image::Package(Box::new(PackageUploader {
+            tools: tools()?,
+            board: fqbn.into(),
+            build: folder.to_path_buf(),
+            project: format!("{name}.ino"),
+        })))
     }
 
-    /// The uploader for this board. `previous` is what the board holds as far as we know, and `cli` is only used for
-    /// boards we have no uploader for.
+    /// The uploader for this board. `previous` is what the board holds as far as we know.
     pub fn uploader(
         &self,
         fqbn: &str,
         previous: Vec<FlashFile>,
         fastest: u32,
-        cli: impl FnOnce() -> Option<PathBuf>,
     ) -> Result<Box<dyn Uploader>, UploadError> {
         Ok(match self {
             Image::Files(files) if is_uno(fqbn) => {
@@ -53,12 +71,7 @@ impl Image {
                 Box::new(UnoUploader::new(data, previous.into_iter().next().map(|f| f.data))?)
             }
             Image::Files(files) => Box::new(Esp32Uploader::new(files.clone(), previous, fastest)?),
-            Image::Folder(folder) => Box::new(CliUploader {
-                cli: cli().ok_or_else(|| UploadError::Cli("arduino-cli was not found.".into()))?,
-                fqbn: fqbn.into(),
-                build: folder.clone(),
-                programmer: None,
-            }),
+            Image::Package(uploader) => uploader.clone(),
         })
     }
 }
