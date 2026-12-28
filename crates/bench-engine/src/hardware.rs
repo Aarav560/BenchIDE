@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::library::{Library, Place};
 use crate::props::Map;
 use crate::{Error, version};
 
@@ -13,66 +14,42 @@ pub struct Folders {
     pub data: PathBuf,
     /// The sketchbook, with the user's libraries.
     pub user: PathBuf,
+    /// With these, nothing else that is installed counts.
+    pub pins: Option<Pins>,
+}
+
+/// Exact versions for one project, in place of what is installed.
+#[derive(Debug, Clone, Default)]
+pub struct Pins {
+    /// Package, architecture and folder.
+    pub platforms: Vec<(String, String, PathBuf)>,
+    pub libraries: Vec<PathBuf>,
 }
 
 impl Folders {
-    /// The usual places, unless the user's `arduino-cli.yaml` or the environment names others.
+    /// The folders of the user's own configuration.
     pub fn find() -> Option<Folders> {
-        let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let data = var("ARDUINO_DIRECTORIES_DATA").or_else(|| {
-            if cfg!(windows) {
-                Some(dirs::data_local_dir()?.join("Arduino15"))
-            } else if cfg!(target_os = "macos") {
-                Some(dirs::home_dir()?.join("Library/Arduino15"))
-            } else {
-                Some(dirs::home_dir()?.join(".arduino15"))
-            }
-        })?;
-        // The system knows where this is: OneDrive likes to move it.
-        let documents = if cfg!(any(windows, target_os = "macos")) {
-            dirs::document_dir()?
-        } else {
-            dirs::home_dir()?
-        };
-        let mut folders = Folders {
-            data: data.clone(),
-            user: documents.join("Arduino"),
-        };
-        if let Ok(text) = fs::read_to_string(data.join("arduino-cli.yaml")) {
-            folders.configure(&text);
-        }
-        if let Some(user) = var("ARDUINO_DIRECTORIES_USER") {
-            folders.user = user;
-        }
-        Some(folders)
+        Some(crate::Config::find(None)?.folders)
     }
 
-    /// Takes `directories.data` and `directories.user` from an `arduino-cli.yaml`.
-    pub fn configure(&mut self, yaml: &str) {
-        let mut inside = false;
-        for line in yaml.lines() {
-            if !line.starts_with([' ', '\t']) {
-                inside = line.trim_end() == "directories:";
-            } else if inside && let Some((key, value)) = line.split_once(':') {
-                let value = value.trim();
-                let plain = value.trim_matches(['"', '\'']);
-                let value = if value.starts_with('"') {
-                    plain.replace("\\\\", "\\")
-                } else {
-                    plain.to_string()
-                };
-                match key.trim() {
-                    "data" if !value.is_empty() => self.data = value.into(),
-                    "user" if !value.is_empty() => self.user = value.into(),
-                    _ => {}
-                }
-            }
+    /// The user's libraries, or those that a project is pinned to.
+    pub(crate) fn libraries(&self) -> Vec<Library> {
+        match &self.pins {
+            Some(pins) => pins
+                .libraries
+                .iter()
+                .filter_map(|p| Library::load(p, Place::User))
+                .collect(),
+            None => Library::all(&self.user.join("libraries"), Place::User),
         }
     }
 
     pub fn platform(&self, package: &str, architecture: &str) -> Option<Platform> {
         let own = self.user.join("hardware").join(package).join(architecture);
-        let path = if own.join("boards.txt").is_file() {
+        let path = if let Some(pins) = &self.pins {
+            let mut all = pins.platforms.iter();
+            all.find(|(p, a, _)| p == package && a == architecture)?.2.clone()
+        } else if own.join("boards.txt").is_file() {
             own
         } else {
             let all = self
@@ -95,7 +72,7 @@ impl Folders {
         Some(Platform {
             package: package.into(),
             architecture: architecture.into(),
-            version: if path.starts_with(&self.data) {
+            version: if !path.starts_with(self.user.join("hardware")) {
                 version.into_owned()
             } else {
                 properties.text("version").into()
@@ -139,6 +116,10 @@ pub struct Platform {
 }
 
 impl Platform {
+    pub(crate) fn boards(&self) -> &Map {
+        &self.boards
+    }
+
     pub fn id(&self) -> String {
         format!("{}:{}", self.package, self.architecture)
     }
@@ -301,9 +282,12 @@ fn choose(board: &Map, chosen: &str) -> Result<Map, Error> {
             out.set(key, value);
             continue;
         };
-        if let Some((menu, option)) = rest.split_once('.')
-            && !option.contains('.')
+        // An option counts from where it is first mentioned, even if that is not its title. One without a title is
+        // meant for another system.
+        let mut parts = rest.split('.');
+        if let (Some(menu), Some(option)) = (parts.next(), parts.next())
             && !options.iter().any(|(m, _)| *m == menu)
+            && board.get(&format!("menu.{menu}.{option}")).is_some()
         {
             let option = wanted.iter().find(|(m, _)| *m == menu).map_or(option, |(_, v)| v);
             options.push((menu, option));
@@ -323,7 +307,13 @@ fn tools(at: &Folders, platforms: &[&Platform], all: &mut Map) {
         all.set(&format!("runtime.tools.{name}-{version}.path"), path);
     };
     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    for package in folders(&at.data.join("packages")) {
+    let everywhere = at.data.join("packages");
+    let shared = if at.pins.is_none() {
+        folders(&everywhere)
+    } else {
+        Vec::new()
+    };
+    for package in shared {
         for tool in folders(&package.join("tools")) {
             let mut versions = folders(&tool);
             versions.sort_by(|a, b| version::compare(&name(a), &name(b)));
@@ -333,14 +323,15 @@ fn tools(at: &Folders, platforms: &[&Platform], all: &mut Map) {
         }
     }
     for platform in platforms {
+        // packages / name / hardware / architecture / version
+        let near = platform
+            .path
+            .ancestors()
+            .nth(4)
+            .filter(|p| p.ends_with("packages"))
+            .unwrap_or(&everywhere);
         for (package, tool, version) in platform.tools() {
-            let path = at
-                .data
-                .join("packages")
-                .join(package)
-                .join("tools")
-                .join(&tool)
-                .join(&version);
+            let path = near.join(package).join("tools").join(&tool).join(&version);
             if path.is_dir() {
                 set(&path, &tool, &version);
             }
@@ -359,16 +350,11 @@ mod tests {
         );
         assert_eq!(choose(&board, "").unwrap().get("build.mcu"), Some("a"));
         assert_eq!(choose(&board, "cpu=old").unwrap().get("build.mcu"), Some("b"));
+        let mixed = Map::parse(
+            "menu.up.b.x=2\nmenu.up.a=A\nmenu.up.a.x=1\nmenu.up.b=B\nmenu.baud.9.x=9\nmenu.baud.5=5\nmenu.baud.5.y=5\n",
+        );
+        let mixed = choose(&mixed, "").unwrap();
+        assert_eq!((mixed.get("x"), mixed.get("y")), (Some("2"), Some("5")));
         assert!(choose(&board, "cpu=other").is_err() && choose(&board, "cpu").is_err());
-    }
-
-    #[test]
-    fn folders_come_from_the_users_configuration() {
-        let mut folders = Folders {
-            data: "a".into(),
-            user: "b".into(),
-        };
-        folders.configure("board_manager:\n  data: no\ndirectories:\n  data: \"C:\\\\x\"\n  user: '/my sketches'\nother:\n  user: no\n");
-        assert_eq!((folders.data, folders.user), ("C:\\x".into(), "/my sketches".into()));
     }
 }

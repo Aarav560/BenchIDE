@@ -38,7 +38,10 @@ pub struct Library {
     pub ldflags: String,
     /// Link it as one archive.
     pub archive: bool,
-    architectures: Vec<String>,
+    pub(crate) architectures: Vec<String>,
+    pub(crate) author: String,
+    pub(crate) about: String,
+    pub(crate) website: String,
     headers: Vec<String>,
 }
 
@@ -86,6 +89,9 @@ impl Library {
                 .map(|a| a.trim().to_string())
                 .filter(|a| !a.is_empty())
                 .collect(),
+            author: properties.text("author").into(),
+            about: properties.text("sentence").into(),
+            website: properties.text("url").into(),
             headers,
         })
     }
@@ -163,6 +169,9 @@ mod tests {
             ldflags: String::new(),
             archive: false,
             architectures: architectures.split(',').map(String::from).collect(),
+            author: String::new(),
+            about: String::new(),
+            website: String::new(),
             headers: vec!["Servo.h".into()],
         }
     }

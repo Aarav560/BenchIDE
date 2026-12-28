@@ -4,17 +4,21 @@
 //! comparing the finished programs with those of `arduino-cli`. The compilers come with the board packages.
 
 mod build;
+mod config;
+mod fetch;
 mod gcc;
 pub mod hardware;
 pub mod library;
 mod props;
 mod prototypes;
 mod sketch;
+pub mod store;
 mod version;
 
 pub use build::{Built, Job, build};
+pub use config::{Config, Profile, Wanted};
 pub use gcc::Diagnostic;
-pub use hardware::{Board, Folders};
+pub use hardware::{Board, Folders, Pins};
 pub use props::{Map, foreign, split};
 pub use version::compare;
 
@@ -35,6 +39,15 @@ pub fn cache() -> Option<std::path::PathBuf> {
                 .join("benchide"),
         ),
     }
+}
+
+/// A part of an installation, to show to the user.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Step {
+    pub label: String,
+    pub done: u64,
+    /// Zero when unknown.
+    pub total: u64,
 }
 
 /// Space used, such as flash or RAM.

@@ -359,7 +359,7 @@ impl Build<'_> {
     /// absent. Also writes the sketch as C++, with declarations added.
     fn discover(&self, at: &Folders, others: &[PathBuf]) -> Result<Vec<Library>, Error> {
         let architecture = self.board.platform.architecture.as_str();
-        let mut all = Library::all(&at.user.join("libraries"), Place::User);
+        let mut all = at.libraries();
         all.extend(Library::all(
             &self.board.platform.path.join("libraries"),
             Place::Platform,
