@@ -208,14 +208,54 @@ fn unpack(bytes: &[u8], data: &Path) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// Forgets a panel. Only a folder we unpacked ourselves is deleted.
+/// Forgets a panel. Its folder is deleted if the app made it: unpacked from a zip, or put together in the module creator.
+/// A folder that the user wrote or keeps elsewhere stays.
 pub fn remove(store: &Store, data: &Path, id: &str) -> Result<(), String> {
     let mut gone = None;
     store.change(|s| gone = s.panels.remove(id))?;
-    if let Some(added) = gone.filter(|a| a.folder == data.join("panels").join(id)) {
+    let ours = |a: &Added| {
+        a.folder == data.join("panels").join(id)
+            || a.folder == data.join("my-panels").join(id) && read(&a.folder).is_ok_and(|m| !m.pieces.is_empty())
+    };
+    if let Some(added) = gone.filter(ours) {
         fs::remove_dir_all(added.folder).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Puts a module's folder into a zip file that `add` can read again.
+pub fn share(store: &Store, id: &str, path: &Path) -> Result<(), String> {
+    fn collect(folder: &Path, below: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for entry in fs::read_dir(folder.join(below))?.flatten() {
+            let name = below.join(entry.file_name());
+            // Links are left out: they could lead anywhere on the disk.
+            match entry.file_type()? {
+                t if t.is_dir() && name.components().count() < 6 => collect(folder, &name, files)?,
+                t if t.is_file() && files.len() < MOST_FILES => files.push(name),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    let folder = store.get().panels.get(id).map(|p| p.folder.clone());
+    let folder = folder.ok_or("This module is no longer installed.")?;
+    let failed = |e: std::io::Error| format!("The module could not be written: {e}");
+    let mut files = Vec::new();
+    collect(&folder, Path::new(""), &mut files).map_err(failed)?;
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut left = MOST_BYTES;
+    for name in files {
+        let content = fs::read(folder.join(&name)).map_err(failed)?;
+        left = left
+            .checked_sub(content.len() as u64)
+            .ok_or("The module is larger than 20 MB.")?;
+        let inside = name.to_string_lossy().replace('\\', "/");
+        zip.start_file(format!("{id}/{inside}"), zip::write::SimpleFileOptions::default())
+            .map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut zip, &content).map_err(failed)?;
+    }
+    let bytes = zip.finish().map_err(|e| e.to_string())?.into_inner();
+    fs::write(path, bytes).map_err(failed)
 }
 
 pub fn allow(store: &Store, id: &str, permission: &str) -> Result<(), String> {
@@ -478,6 +518,29 @@ mod tests {
         );
         made.id = "../x".into();
         assert!(save(&store, &data, &made, "x", None, true).is_err());
+    }
+
+    #[test]
+    fn a_module_is_shared_as_a_zip_and_removed_with_its_files() {
+        let (data, store) = setup("share");
+        let mine = data.join("my-panels");
+        let made: Manifest =
+            serde_json::from_str(r#"{"id":"mine","name":"Mine","version":"1.0.0","pieces":[{"kind":"text"}]}"#)
+                .unwrap();
+        save(&store, &mine, &made, "one", None, true).unwrap();
+        let file = data.join("mine.zip");
+        share(&store, "mine", &file).unwrap();
+        remove(&store, &data, "mine").unwrap();
+        assert!(!mine.join("mine").exists());
+        assert_eq!(add(&store, &data, &file).unwrap(), "mine");
+        assert_eq!(serve(&store, "/mine/panel.js").body(), b"one");
+        assert_eq!(list(&store).pop().unwrap().manifest.pieces.len(), 1);
+        assert!(share(&store, "other", &file).is_err());
+
+        // Written by hand: the app forgets it and leaves the files.
+        create(&store, &mine, "coded", "Coded", None).unwrap();
+        remove(&store, &data, "coded").unwrap();
+        assert!(mine.join("coded").join("panel.js").exists());
     }
 
     #[test]

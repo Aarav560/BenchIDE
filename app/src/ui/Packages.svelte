@@ -1,13 +1,13 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
-  import { app } from '../lib/app.svelte';
+  import { app, type Shelf } from '../lib/app.svelte';
   import { MAKERS } from '../lib/makers';
   import { backend, type Change, type Example, type Package } from '../lib/backend';
   import Icon from './Icon.svelte';
+  import Modules from './Modules.svelte';
 
-  type Kind = 'libraries' | 'boards' | 'examples' | 'panels';
-  const KINDS: [Kind, string][] = [['libraries', 'Libraries'], ['boards', 'Boards'], ['examples', 'Examples'], ['panels', 'Modules']];
-  let kind = $state<Kind>('libraries');
+  const KINDS: [Shelf, string][] = [['libraries', 'Libraries'], ['boards', 'Boards'], ['examples', 'Examples'], ['panels', 'Modules']];
+  const kind = $derived(app.shelf);
   let words = $state('');
   let found = $state.raw<Package[]>([]);
   let examples = $state.raw<Example[]>([]);
@@ -51,7 +51,6 @@
   const has = (...text: string[]) => text.join(' ').toLowerCase().includes(query.toLowerCase());
   const shownExamples = $derived(examples.filter((e) => has(e.library, e.name)));
   const groups = $derived(Object.entries(Object.groupBy(shownExamples, (e) => e.library || 'Built in')));
-  const shownPanels = $derived(app.panels.filter((p) => has(p.name, p.about)));
   const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(0)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
   async function change(what: Change, done: string) {
@@ -103,7 +102,7 @@
     if (!(await app.task('Adding', () => backend.addList(url)))) return;
     app.boardLists = [...app.boardLists, url];
     app.installed++;
-    [kind, words] = ['boards', find];
+    [app.shelf, words] = ['boards', find];
     app.say(find ? 'The list was added. Install the package you need.' : 'The list of boards was added.');
   }
   const refresh = () => change({ do: 'update' }, 'The indexes are up to date.');
@@ -113,7 +112,7 @@
 
 <header><h1>Libraries and boards</h1><button class="ic" aria-label="Close libraries and boards" onclick={() => (app.page = null)}><Icon name="close" /></button></header>
 
-<div class="pins">
+{#if kind !== 'panels'}<div class="pins">
   {#if app.lock && app.space?.pinned}
     <p>“{app.space.sketch.name}” is pinned to {app.versions(app.lock)}.</p>
     <button class="key" disabled={busy} onclick={() => app.pin()}>Pin the installed versions</button><button class="key" disabled={busy} onclick={() => app.unpin()}>Unpin</button>
@@ -124,13 +123,13 @@
     <p>Pin “{app.space?.sketch.name}” to keep it building the same way, even when libraries change.</p>
     <button class="key" disabled={busy || !app.fqbn} onclick={() => app.pin()}>Pin versions</button>
   {/if}
-</div>
+</div>{/if}
 
 <input class="search" bind:this={input} bind:value={words} type="search" placeholder={`Search ${kind === 'panels' ? 'modules' : kind}${kind === 'libraries' ? ', or paste a Git link' : kind === 'boards' ? ', or paste the address of a list' : ''}`} aria-label="Search" autocomplete="off" spellcheck="false" />
 <div class="tools">
-  <div role="group" aria-label="What to look for">{#each KINDS as [id, name] (id)}<button class="key" aria-pressed={kind === id} onclick={() => (kind = id)}>{name}</button>{/each}</div>
+  <div role="group" aria-label="What to look for">{#each KINDS as [id, name] (id)}<button class="key" aria-pressed={kind === id} onclick={() => (app.shelf = id)}>{name}</button>{/each}</div>
   {#if kind === 'libraries'}<button class="key" disabled={busy} onclick={() => pick(false)}>From a zip</button><button class="key" disabled={busy} onclick={() => pick(true)}>From a folder</button>
-  {:else if kind === 'panels'}<button class="key" onclick={() => app.addPanel(false)}>From a zip</button><button class="key" onclick={() => app.addPanel(true)}>From a folder</button><button class="key" onclick={() => app.makeModule()}>New module</button>{/if}
+{/if}
   {#if kind === 'libraries' || kind === 'boards'}<button class="key" disabled={busy} title="Look for new versions" onclick={refresh}>Refresh</button>{/if}
 </div>
 
@@ -138,14 +137,7 @@
   <div class="row"><div><b>{link}</b><p>{isList ? 'A list of boards.' : 'A library in a Git repository. Add #name for a branch or a version.'}</p></div>
     <button class="key main" disabled={busy} onclick={() => (isList ? addList(link) : from(link))}>{isList ? 'Add this list' : 'Install'}</button></div>
 {:else if kind === 'panels'}
-  {#each shownPanels as p (p.id)}
-    <div class="row"><div><b>{p.name}</b><p>{p.about}</p>
-      {#if !p.built_in}<p class="dim">{p.folder} {p.permissions.length ? `Asks for: ${p.permissions.map((x) => ({ send: 'sending to the board', map: 'loading maps' })[x] ?? x).join(', ')}.` : ''}</p>{/if}</div>
-      <button class="key" onclick={() => app.show(`ext:${p.id}`)}>Open</button>{#if !p.built_in}{#if p.pieces?.length}<button class="key" onclick={() => app.makeModule(p)}>Change</button>{/if}<button class="key" onclick={() => app.removePanel(p.id)}>Remove</button>{/if}</div>
-  {/each}
-  {#each brought.filter(([name]) => has(name)) as [name, folder] (folder)}
-    <div class="row"><div><b>{name}</b><p>This library brings a module. It runs only if you add it.</p></div><button class="key" onclick={() => app.addPanelFrom(folder)}>Add</button></div>
-  {/each}
+  <Modules {query} {brought} />
 {:else if kind === 'examples'}
   {#each groups as [library, list] (library)}
     <h2>{library}</h2>

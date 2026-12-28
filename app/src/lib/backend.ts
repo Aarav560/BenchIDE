@@ -71,7 +71,7 @@ export const backend = {
   pickBoard: (port: string, fqbn: string) => invoke<void>('pick_board', { port, fqbn }),
 
   openSketch: (path: string) => invoke<Sketch>('open_sketch', { path }),
-  openExample: () => invoke<Sketch>('open_example'),
+  openExample: (name?: string) => invoke<Sketch>('open_example', { name: name ?? null }),
   newSketch: (path: string) => invoke<Sketch>('new_sketch', { path }),
   addFile: (folder: string, name: string) => invoke<Sketch>('add_file', { folder, name }),
   saveFile: (folder: string, name: string, text: string) => invoke<void>('save_file', { folder, name, text }),
@@ -118,7 +118,9 @@ export const backend = {
   removePanel: (id: string) => invoke<void>('remove_panel', { id }),
   createPanel: (path: string) => invoke<string>('create_panel', { path }),
   writePanel: (id: string, name: string, code: string) => invoke<string>('write_panel', { id, name, code }),
-  saveModule: (manifest: unknown, code: string, before: string | null, fresh: boolean) => invoke<boolean>('save_module', { manifest, code, before, fresh }),
+  /** `example`: the app keeps its files, and deletes them when it is removed. */
+  saveModule: (manifest: unknown, code: string, before: string | null, fresh: boolean, example = false) => invoke<boolean>('save_module', { manifest, code, before, fresh, example }),
+  shareModule: (id: string, path: string) => invoke<void>('share_module', { id, path }),
   claudeDesktop: () => invoke<'missing' | 'off' | 'on'>('claude_desktop'),
   connectClaude: (on: boolean) => invoke<void>('connect_claude', { on }),
   allowPanel: (id: string, permission: string) => invoke<void>('allow_panel', { id, permission }),

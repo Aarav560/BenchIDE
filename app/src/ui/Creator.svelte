@@ -1,8 +1,8 @@
 <script lang="ts">
   // The module creator: choose pieces, say which value each shows, see it at once, save it as a module.
   import { app } from '../lib/app.svelte';
-  import { backend, type PanelInfo } from '../lib/backend';
-  import { KINDS, MOST, STARTS, clean, codeOf, fromFields, idOf, inputsOf, manifestOf, piece, trouble, type Kind, type Piece } from '../lib/module';
+  import { backend } from '../lib/backend';
+  import { KINDS, MOST, STARTS, clean, codeOf, fromFields, idOf, inputsOf, manifestOf, piece, previewOf, trouble, type Kind, type Piece } from '../lib/module';
   import Frame from './Frame.svelte';
   import Icon from './Icon.svelte';
 
@@ -19,11 +19,7 @@
   const wrong = $derived(trouble(name, pieces));
   const print = $derived(inputsOf(pieces).map((i) => i.name));
 
-  // The preview is a panel like any other, in the same closed-off frame.
-  const preview = $derived<PanelInfo>({
-    id: 'maker', name: 'Preview', version: '1', about: '', inputs: inputsOf(pieces), permissions: [], built_in: true, allowed: [], folder: null,
-    settings: [{ id: 'pieces', name: '', value: JSON.stringify(clean($state.snapshot(pieces))) }, { id: 'pretend', name: '', value: !wire.fields.length }],
-  });
+  const preview = $derived(previewOf($state.snapshot(pieces), !wire.fields.length));
 
   const start = (list: Piece[], title: string) => { pieces = rows(list); name ||= title; open = null; };
   function add(kind: Kind) {

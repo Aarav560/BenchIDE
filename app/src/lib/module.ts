@@ -1,5 +1,5 @@
 // The module creator: what a module can be put together from, and how that becomes a panel. Drawn by panels/shared/pieces.js.
-import type { PanelInput } from './backend';
+import type { PanelInfo, PanelInput } from './backend';
 
 export type Kind = 'number' | 'gauge' | 'bar' | 'chart' | 'radar' | 'light' | 'button' | 'slider' | 'switch' | 'text';
 export type Piece = { kind: Kind; label: string; wide?: boolean } & Partial<Record<Part, string>>;
@@ -94,6 +94,12 @@ export function manifestOf(id: string, name: string, version: string, given: Pie
     inputs: inputsOf(pieces), settings: [], permissions: pieces.some((p) => KINDS[p.kind].sends) ? ['send'] : [], pieces,
   };
 }
+
+/** The preview is a panel like any other, in the same closed-off frame. It draws these pieces instead of its own. */
+export const previewOf = (pieces: Piece[], pretend: boolean): PanelInfo => ({
+  id: 'maker', name: 'Preview', version: '1', about: '', inputs: inputsOf(pieces), permissions: [], built_in: true, allowed: [], folder: null,
+  settings: [{ id: 'pieces', name: '', value: JSON.stringify(clean(pieces)) }, { id: 'pretend', name: '', value: pretend }],
+});
 
 /** The module's own file. JSON is also JavaScript, so nothing in a label can become code. */
 export const codeOf = (pieces: Piece[]) => `// Made with the module creator. Edit it there, or change this file by hand: see docs/PANELS.md for what it can do.

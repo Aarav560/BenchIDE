@@ -26,7 +26,8 @@ use sketch::Sketch;
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
 
-const EXAMPLE: &str = include_str!("../examples-sketches/radar/radar.ino");
+/// The sketches that belong to the example modules. `radar` is also what a first start opens.
+static EXAMPLES: include_dir::Dir = include_dir::include_dir!("$CARGO_MANIFEST_DIR/examples-sketches");
 const EMPTY: &str = "void setup() {\n  Serial.begin(9600);\n}\n\nvoid loop() {\n}\n";
 
 type Result<T> = std::result::Result<T, Problem>;
@@ -73,11 +74,16 @@ fn open_sketch(path: PathBuf) -> Result<Sketch> {
 
 /// Opens the user's own copy of the radar example, making it the first time.
 #[tauri::command(async)]
-fn open_example(app: tauri::AppHandle) -> Result<Sketch> {
+fn open_example(app: tauri::AppHandle, name: Option<String>) -> Result<Sketch> {
+    let name = name.as_deref().unwrap_or("radar");
+    let text = EXAMPLES
+        .get_file(format!("{name}/{name}.ino"))
+        .and_then(|f| f.contents_utf8())
+        .ok_or_else(|| format!("There is no example called {name}."))?;
     let folder = app.path().app_data_dir().map_err(|e| e.to_string())?.join("sketches");
-    Ok(match sketch::open(&folder.join("radar")) {
+    Ok(match sketch::open(&folder.join(name)) {
         Ok(sketch) => sketch,
-        Err(_) => sketch::create(&folder, "radar", EXAMPLE)?,
+        Err(_) => sketch::create(&folder, name, text)?,
     })
 }
 
@@ -397,8 +403,10 @@ fn save_module(
     code: String,
     before: Option<String>,
     fresh: bool,
+    example: bool,
 ) -> Result<bool> {
-    let parent = bench.data().join("my-panels");
+    // An example belongs to the app and goes away with its files when it is removed.
+    let parent = bench.data().join(if example { "panels" } else { "my-panels" });
     Ok(panels::save(
         &bench.store,
         &parent,
@@ -407,6 +415,12 @@ fn save_module(
         before.as_deref(),
         fresh,
     )?)
+}
+
+/// Writes a module into one zip file, to pass it on.
+#[tauri::command(async)]
+fn share_module(bench: App, id: String, path: PathBuf) -> Result<()> {
+    Ok(panels::share(&bench.store, &id, &path)?)
 }
 
 /// Where this program is, for the settings of an assistant.
@@ -517,6 +531,7 @@ pub fn run() {
             answer_assistant,
             write_panel,
             save_module,
+            share_module,
             program_path,
             claude_desktop,
             connect_claude,
