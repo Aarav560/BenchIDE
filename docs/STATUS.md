@@ -39,6 +39,7 @@ An earlier build, by the owner: the window and the simulated board work. Everyth
 | The example modules | Real window and real files; all eight sketches compile for the Uno, and all but the radar for the ESP32. Never with real sensors |
 | The red line and the missing semicolon | Real window with the real Uno compiler; the ESP32 compiler's messages were looked at |
 | Own colours and fonts | Chromium and the real Linux window. Which fonts a Windows computer offers was not seen |
+| Installing and uninstalling | The real installer in Wine: keeping the data, deleting it, a copy that fails, and an update. All were silent runs, so the uninstaller's windows were not seen |
 | Connecting Claude Desktop | Its settings file, with unit tests. Never with a real Claude Desktop |
 | The assistant | The real app and its real `--mcp` program, up to a refused upload |
 | Crash explanations, memory view | Real ESP32 and Uno programs |

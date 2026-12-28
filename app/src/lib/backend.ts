@@ -120,6 +120,9 @@ export const backend = {
   writePanel: (id: string, name: string, code: string) => invoke<string>('write_panel', { id, name, code }),
   /** `example`: the app keeps its files, and deletes them when it is removed. */
   saveModule: (manifest: unknown, code: string, before: string | null, fresh: boolean, example = false) => invoke<boolean>('save_module', { manifest, code, before, fresh, example }),
+  /** Whether this copy was installed, and where the app keeps its data. */
+  installation: () => invoke<[boolean, string]>('installation'),
+  uninstall: () => invoke<void>('uninstall'),
   shareModule: (id: string, path: string) => invoke<void>('share_module', { id, path }),
   claudeDesktop: () => invoke<'missing' | 'off' | 'on'>('claude_desktop'),
   connectClaude: (on: boolean) => invoke<void>('connect_claude', { on }),

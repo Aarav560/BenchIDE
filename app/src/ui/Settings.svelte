@@ -9,6 +9,8 @@
   let program = $state('');
   let list = $state('');
   let copied = $state('');
+  let here = $state.raw<[boolean, string] | null>(null);
+  void backend.installation().then((i) => (here = i)).catch(() => {});
   let desktop = $state<'missing' | 'off' | 'on'>('off');
   const fqbn = $derived(app.board?.fqbn ? plain(app.board.fqbn) : null);
   const chosen = $derived((fqbn && app.space?.options[fqbn]) || {});
@@ -107,6 +109,19 @@
       <code>{setup}<button class="key" onclick={() => copy(setup)}>{copied === setup ? 'Copied' : 'Copy'}</button></code>
     {/if}
   </section>
+
+  {#if here}
+    <section>
+      <h2>Uninstall</h2>
+      {#if here[0]}
+        <div class="line"><span>Remove BenchIDE from this computer</span><button class="key" onclick={() => app.uninstall()}>Uninstall</button></div>
+        <p>Windows Settings, Apps and the Start menu lead to the same uninstaller. It keeps your data unless you tick the box to delete it, and copies example sketches and modules to Documents before it does.</p>
+      {:else}
+        <p>This copy was not installed, so there is nothing to uninstall: close BenchIDE and delete its folder. Disconnect Claude Desktop above first, if it is connected. Settings, example sketches and modules are in this folder; copy what you want to keep before you delete it.</p>
+        <code>{here[1]}<button class="key" onclick={() => copy(here![1])}>{copied === here[1] ? 'Copied' : 'Copy'}</button></code>
+      {/if}
+    </section>
+  {/if}
 </div>
 
 <style>

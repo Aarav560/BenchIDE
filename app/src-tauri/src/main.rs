@@ -10,5 +10,11 @@ fn main() {
         }
         return;
     }
+    // The uninstaller asks for this before it deletes anything.
+    if std::env::args().nth(1).as_deref() == Some("--before-uninstall") {
+        std::process::exit(bench_app::before_uninstall(
+            std::env::args().any(|a| a == "--keep-work"),
+        ));
+    }
     bench_app::run();
 }

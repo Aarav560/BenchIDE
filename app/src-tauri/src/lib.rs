@@ -4,6 +4,7 @@ mod bench;
 mod boards;
 mod claude;
 mod feed;
+mod leave;
 mod mcp;
 mod panels;
 mod settings;
@@ -453,9 +454,58 @@ async fn memory(bench: App<'_>, work: Work) -> Result<Memory> {
 
 /// Passes an assistant's calls on to the running app. This is what `--mcp` starts.
 pub fn relay() -> std::result::Result<(), String> {
+    mcp::relay(data_folder().ok_or("There is no folder for the app's data.")?)
+}
+
+fn data_folder() -> Option<PathBuf> {
     let context: tauri::Context = tauri::generate_context!();
-    let data = dirs::data_dir().ok_or("There is no folder for the app's data.")?;
-    mcp::relay(data.join(&context.config().identifier))
+    Some(dirs::data_dir()?.join(&context.config().identifier))
+}
+
+/// Tidies up before an uninstall, and copies the user's work when the data is about to be deleted.
+/// Returns 0 when there was nothing to keep, 10 when it was copied, and 1 when that failed.
+pub fn before_uninstall(keep_work: bool) -> i32 {
+    // Only if Claude Desktop starts this very program: another copy may still be in use.
+    let places: Vec<_> = claude::places()
+        .into_iter()
+        .filter(|p| claude::state(std::slice::from_ref(p), &program_path()) == "on")
+        .collect();
+    if !places.is_empty() {
+        let _ = claude::set(&places, None);
+    }
+    if !keep_work {
+        return 0;
+    }
+    match data_folder()
+        .zip(dirs::document_dir())
+        .map(|(data, documents)| leave::keep_work(&data, &documents))
+    {
+        Some(Ok(None)) => 0,
+        Some(Ok(Some(_))) => 10,
+        _ => 1,
+    }
+}
+
+/// Where the app keeps its data, and whether it was installed or runs from the zip.
+#[tauri::command]
+fn installation() -> (bool, String) {
+    let data = data_folder().unwrap_or_default().display().to_string();
+    (
+        std::env::current_exe().is_ok_and(|p| leave::uninstaller(&p).is_some()),
+        data,
+    )
+}
+
+/// Starts the uninstaller, which asks again itself.
+#[tauri::command]
+fn uninstall() -> Result<()> {
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let uninstaller =
+        leave::uninstaller(&program).ok_or_else(|| "This copy of the app was not installed.".to_string())?;
+    std::process::Command::new(uninstaller)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Starts the app and returns when its window is closed.
@@ -535,6 +585,8 @@ pub fn run() {
             program_path,
             claude_desktop,
             connect_claude,
+            installation,
+            uninstall,
             decode_crash,
             memory,
             start_language,

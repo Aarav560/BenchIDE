@@ -1,3 +1,4 @@
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { backend, problem } from './backend';
 import type { Batch, Board, BoardMap, Format, Install, Lock, PanelInfo, Problem, Sketch, Step, Uploaded, Value, Work } from './backend';
@@ -642,6 +643,15 @@ class App {
   makeModule(panel: PanelInfo | null = null) {
     this.making = panel;
     this.page = 'creator';
+  }
+
+  /** The uninstaller asks once more, and what to do with the data. */
+  async uninstall() {
+    const yes = await this.ask({
+      title: 'Uninstall BenchIDE?', text: 'BenchIDE closes and its uninstaller opens. Sketches that you saved in your own folders are never touched. If you also choose to delete the application data there, your example sketches and modules are first copied to Documents.', choices: ['Uninstall', 'Keep it'],
+    });
+    if (yes !== 'Uninstall' || !(await this.saveAll())) return;
+    await backend.uninstall().then(() => getCurrentWindow().close(), (e) => this.fail(e));
   }
 
   browseModules() {

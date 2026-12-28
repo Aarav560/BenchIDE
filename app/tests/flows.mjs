@@ -92,7 +92,7 @@ function fake([panels, maps]) {
       b.panels = [...b.panels.filter((p) => p !== old), { ...manifest, built_in: false, allowed: old?.allowed ?? [], folder: '/x' }];
       return true;
     },
-    claude_desktop: () => b.claude, connect_claude: ({ on }) => { b.claude = on ? 'on' : 'off'; },
+    installation: () => [!b.portable, 'C:\\Data\\benchide'], uninstall: () => null, claude_desktop: () => b.claude, connect_claude: ({ on }) => { b.claude = on ? 'on' : 'off'; },
     remove_panel: ({ id }) => { b.panels = b.panels.filter((p) => p.id !== id); },
     all_boards: () => [['esp32:esp32:esp32c6', 'ESP32C6 Dev Module'], ['arduino:avr:mega', 'Arduino Mega'], ['rp2040:rp2040:rpipico', 'Raspberry Pi Pico'], ['esp8266:esp8266:nodemcuv2', 'NodeMCU 1.0'],
       ['teensy:avr:teensy41', 'Teensy 4.1'], ['STMicroelectronics:stm32:Nucleo_64', 'Nucleo-64'], ['arduino:avr:nano', 'Arduino Nano'], ['a:b:unheard', 'Unheard Of']], pinned: () => b.lock, pop_out: ({ query }) => { b.popped = query; },
@@ -125,7 +125,7 @@ function fake([panels, maps]) {
     upload: async ({ onStep }) => { await steps(sender(onStep), ['Connecting', 'Comparing', 'Writing', 'Verifying']); return { board: 'ATmega328P', size: 5214, written: 256, repaired: 0, seconds: 1.4, baud: 57600, simulated: false }; },
     roll_back: async ({ onStep }) => { await steps(sender(onStep), ['Writing']); return { board: 'ATmega328P', size: 5000, written: 512, repaired: 0, seconds: 1, baud: 57600, simulated: false }; },
     install: async ({ onStep }) => { const on = sender(onStep); for (let i = 0; i <= 4; i++) { on({ label: 'Downloading arduino:avr', done: i * 1e7, total: 4e7 }); await wait(30); } b.installed = true; },
-    'plugin:event|listen': () => 1, 'plugin:dialog|save': () => 'C:\\out.txt',
+    'plugin:event|listen': () => 1, 'plugin:window|close': () => null, 'plugin:dialog|save': () => 'C:\\out.txt',
   };
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
@@ -325,6 +325,19 @@ await Promise.all([
     await page.click('text=Undo all changes');
     assert.equal(await page.locator('text=Undo all changes').count(), 0);
     assert.equal(await style('--a'), '242 242 243');
+  }),
+  check('uninstalling asks first, and a copy from the zip says what to delete', async (page) => {
+    await page.click('#tiles [aria-label=Settings]');
+    await page.click('text="Uninstall" >> nth=-1');
+    await answer(page, 'Keep it');
+    assert.equal((await calls(page, 'uninstall')).length, 0);
+    await page.click('text="Uninstall" >> nth=-1');
+    await answer(page, 'Uninstall');
+    await page.waitForFunction(() => window.bench.calls.some((c) => c[0] === 'uninstall'));
+    await page.click('#tiles [aria-label=Settings]');
+    await bench(page, { portable: true });
+    await page.click('#tiles [aria-label=Settings]');
+    await page.locator('code', { hasText: 'C:\\Data\\benchide' }).waitFor();
   }),
   check('board support is installed only after a yes, then Run goes on', async (page) => {
     await bench(page, { installed: false });
