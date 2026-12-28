@@ -36,6 +36,9 @@ An earlier build, by the owner: the window and the simulated board work. Everyth
 | Panels cannot reach the app, the network or the page; an endless loop is stopped | A hostile panel, in Chromium. In the real Linux window, without the loop |
 | Pin maps | Read from 57 real board packages: 886 of 919 boards. The drawn boards are checked pin by pin against their packages |
 | The module creator | Real window and real files; the pieces in Chromium |
+| The example modules | Real window and real files; all eight sketches compile for the Uno, and all but the radar for the ESP32. Never with real sensors |
+| The red line and the missing semicolon | Real window with the real Uno compiler; the ESP32 compiler's messages were looked at |
+| Own colours and fonts | Chromium and the real Linux window. Which fonts a Windows computer offers was not seen |
 | Connecting Claude Desktop | Its settings file, with unit tests. Never with a real Claude Desktop |
 | The assistant | The real app and its real `--mcp` program, up to a refused upload |
 | Crash explanations, memory view | Real ESP32 and Uno programs |

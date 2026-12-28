@@ -2,9 +2,15 @@
 
 The app calls them modules. In the files and the code they are panels.
 
+## Ready ones
+
+**Libraries and boards**, **Modules** has eight examples: Sonar radar, Room monitor, Parking sensor, Plant watering, Colour lamp, Motor control, Joystick and Knob. Choose one to see it move, what to connect to which pin, and its sketch. **Add** makes it yours: **Change** opens it in the module creator, and **Share** saves it as a zip file for somebody else.
+
+The sketches are in [`app/src-tauri/examples-sketches`](../app/src-tauri/examples-sketches). The pins in the lists are for an Uno; the comments at the top of each sketch have those for an ESP32. The sonar radar is for the Uno only.
+
 ## Without code
 
-**Modules**, **Create a new module**. Start from a ready one or from the values your board sends, add pieces, and watch the preview. Numbers, gauges, bars, charts, radars and lights show a value by its name. Buttons, sliders and switches send a text to the board; the module asks before the first one. **Change**, under **Libraries and boards**, **Modules**, opens it again.
+**Libraries and boards**, **Modules**, **Make your own**. Start from a ready one or from the values your board sends, add pieces, and watch the preview. Numbers, gauges, bars, charts, radars and lights show a value by its name. Buttons, sliders and switches send a text to the board; the module asks before the first one. **Change**, under **Libraries and boards**, **Modules**, opens it again.
 
 The result is a panel like those below, in the app's `my-panels` folder. Its `pieces` in `panel.json` are for the module creator. If you change `panel.js` by hand, the creator asks before it replaces your work and keeps it as `panel.before.js`.
 

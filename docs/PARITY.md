@@ -30,6 +30,9 @@ Status: **works** (tried on Windows by the owner), **built** (in the app and tes
 |---|---|
 | Pin map of the board, with what the sketch uses, warnings and live levels | built, for every board whose installed support describes its pins |
 | Module creator: gauges, charts, radar, lights, buttons, sliders and switches without code | built |
+| Eight example modules with their sketches, and sharing one's own as a zip file | built |
+| Own colours for the window and the code, ready colour sets, any installed font, line spacing | built |
+| The line at fault in red, a missing semicolon on its own line, marks at the scroll bar and in the file list, F8 to the next | built |
 | Claude and other assistants, which ask before they upload, send or install | built |
 | Going back to an earlier upload, pinned projects, crash explanations, memory view | built |
 
