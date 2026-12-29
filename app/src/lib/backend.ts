@@ -6,7 +6,7 @@ export interface SourceFile { name: string; text: string }
 export interface Sketch { folder: string; name: string; files: SourceFile[] }
 export interface Board { port: string; fqbn: string | null; name: string; simulated: boolean; /** Chosen without being plugged in: code can be checked for it, not uploaded. */ away?: boolean }
 export interface Diagnostic { error: boolean; message: string; file: string; line: number; column: number }
-export interface Problem { message: string; fix: string | null; diagnostics: Diagnostic[]; output: string; missing: 'platform' | null }
+export interface Problem { message: string; fix: string | null; diagnostics: Diagnostic[]; output: string; missing: 'platform' | null; /** Headers that no installed library has. */ headers: string[] }
 export interface Work { sketch: string; fqbn: string; port: string; speed: number | null; files: Record<string, string>; profile: string | null }
 export interface Step { phase: string; part: number }
 export interface Section { name: string; size: number; max: number }
@@ -33,6 +33,8 @@ export interface BoardDetails { name: string; options: BoardOption[]; programmer
 export interface Package {
   id: string; name: string; author: string; about: string; website: string; installed: string; versions: string[]; fits: boolean; size: number;
 }
+/** Libraries for a header, the best first. `sure`: they have it; otherwise only their names are alike. `clear`: the first is surely meant. */
+export interface Sought { header: string; libraries: Package[]; sure: boolean; clear: boolean; boards: string[] }
 export interface Dependency { name: string; needed: string; installed: string }
 export interface Example { library: string; name: string; path: string }
 export interface Pinned { name: string; version: string; from: string }
@@ -101,6 +103,7 @@ export const backend = {
 
   install: (fqbn: string, on: On<Install>) => invoke<void>('install', { fqbn, onStep: channel(on) }),
   libraries: (words: string, fqbn: string) => invoke<Package[]>('libraries', { words, fqbn }),
+  findHeaders: (headers: string[], fqbn: string) => invoke<Sought[]>('find_headers', { headers, fqbn }),
   boardPackages: (words: string) => invoke<Package[]>('board_packages', { words }),
   dependencies: (name: string, version: string) => invoke<Dependency[]>('dependencies', { name, version }),
   change: (change: Change, on: On<Install>) => invoke<void>('change', { change, onStep: channel(on) }),
@@ -142,6 +145,6 @@ export const backend = {
 
 /** Rust sends a Problem; anything else is a bug on our side, shown as it is. */
 export function problem(e: unknown): Problem {
-  if (typeof e === 'object' && e !== null && 'message' in e && 'diagnostics' in e) return e as Problem;
-  return { message: e instanceof Error ? e.message : String(e), fix: null, diagnostics: [], output: '', missing: null };
+  if (typeof e === 'object' && e !== null && 'message' in e && 'diagnostics' in e) return { ...e, headers: (e as Problem).headers ?? [] } as Problem;
+  return { message: e instanceof Error ? e.message : String(e), fix: null, diagnostics: [], output: '', missing: null, headers: [] };
 }

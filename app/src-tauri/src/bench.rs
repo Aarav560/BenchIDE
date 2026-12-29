@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bench_build::{BuildError, Catalog, Compiler, Diagnostic, Install, Job, LanguageServer, Lock, Section};
+use bench_build::{
+    BuildError, Catalog, Compiler, Diagnostic, Install, Job, LanguageServer, Lock, Section, absent_headers,
+};
 use bench_elf::{Crash, Memory};
 use bench_ports::{Event, PortError, PortManager, Recorder, Recording, Session};
 use bench_stream::{Format, serial_baud};
@@ -33,11 +35,13 @@ SpacesBeforeTrailingComments: 2\nKeepEmptyLinesAtTheStartOfBlocks: false\n";
 pub struct Problem {
     pub message: String,
     pub fix: Option<String>,
-    pub diagnostics: Vec<Diagnostic>,
+    pub diagnostics: Box<[Diagnostic]>,
     /// The compiler's own words.
     pub output: String,
     /// `platform` if support for the board has to be installed first.
     pub missing: Option<&'static str>,
+    /// Headers that no installed library has.
+    pub headers: Box<[String]>,
 }
 
 impl From<String> for Problem {
@@ -74,7 +78,10 @@ impl From<BuildError> for Problem {
         let mut problem = Problem::from(e.to_string());
         match e {
             BuildError::MissingPlatform(_) => problem.missing = Some("platform"),
-            BuildError::Sketch { diagnostics, output } => (problem.diagnostics, problem.output) = (diagnostics, output),
+            BuildError::Sketch { diagnostics, output } => {
+                problem.headers = absent_headers(&diagnostics).into();
+                (problem.diagnostics, problem.output) = (diagnostics.into(), output);
+            }
             BuildError::Step { output } => {
                 problem.output = output;
                 problem.fix =

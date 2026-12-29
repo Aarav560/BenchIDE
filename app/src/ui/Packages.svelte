@@ -8,7 +8,8 @@
 
   const KINDS: [Shelf, string][] = [['libraries', 'Libraries'], ['boards', 'Boards'], ['examples', 'Examples'], ['panels', 'Modules']];
   const kind = $derived(app.shelf);
-  let words = $state('');
+  let words = $state(app.lookup);
+  app.lookup = '';
   let found = $state.raw<Package[]>([]);
   let examples = $state.raw<Example[]>([]);
   let brought = $state.raw<[string, string][]>([]);
@@ -128,7 +129,7 @@
 <input class="search" bind:this={input} bind:value={words} type="search" placeholder={`Search ${kind === 'panels' ? 'modules' : kind}${kind === 'libraries' ? ', or paste a Git link' : kind === 'boards' ? ', or paste the address of a list' : ''}`} aria-label="Search" autocomplete="off" spellcheck="false" />
 <div class="tools">
   <div role="group" aria-label="What to look for">{#each KINDS as [id, name] (id)}<button class="key" aria-pressed={kind === id} onclick={() => (app.shelf = id)}>{name}</button>{/each}</div>
-  {#if kind === 'libraries'}<button class="key" disabled={busy} onclick={() => pick(false)}>From a zip</button><button class="key" disabled={busy} onclick={() => pick(true)}>From a folder</button>
+  {#if kind === 'libraries'}<button class="key" disabled={busy} onclick={() => pick(false)}>From a zip</button><button class="key" disabled={busy} onclick={() => pick(true)}>From a folder</button><button class="key" disabled={busy || !app.fqbn} title="Finds the libraries that this sketch includes and you do not have" onclick={() => app.scan()}>Scan this sketch</button>
 {/if}
   {#if kind === 'libraries' || kind === 'boards'}<button class="key" disabled={busy} title="Look for new versions" onclick={refresh}>Refresh</button>{/if}
 </div>

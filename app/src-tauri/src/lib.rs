@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bench::{Bench, Change, Compiled, Problem, Step, Uploaded, Work};
-use bench_build::{BoardDetails, Dependency, Example, Install, Lock, Package};
+use bench_build::{BoardDetails, Dependency, Example, Install, Lock, Package, Sought};
 use bench_elf::{Crash, Memory};
 use bench_stream::Format;
 use bench_upload::Build;
@@ -193,6 +193,12 @@ async fn libraries(bench: App<'_>, words: String, fqbn: String) -> Result<Vec<Pa
     } else {
         catalog.search_libraries(&words, &fqbn).await?
     })
+}
+
+/// Libraries for headers that a build did not find.
+#[tauri::command]
+async fn find_headers(bench: App<'_>, headers: Vec<String>, fqbn: String) -> Result<Vec<Sought>> {
+    Ok(bench.catalog()?.find_headers(headers, &fqbn).await?)
 }
 
 #[tauri::command]
@@ -551,6 +557,7 @@ pub fn run() {
             all_boards,
             board_details,
             libraries,
+            find_headers,
             board_packages,
             dependencies,
             change,

@@ -99,6 +99,7 @@ function fake([panels, maps]) {
     pin: () => (b.lock = { profile: 'pinned', fqbn: 'arduino:avr:uno', platforms: [{ name: 'arduino:avr', version: '1.8.8', from: '' }], libraries: [{ name: 'Servo', version: '1.3.0', from: '' }] }),
     unpin: () => { b.lock = null; }, restore: () => null, set_warnings: () => null, program_path: () => 'C:\\Apps\\BenchIDE.exe',
     board_details: ({ fqbn }) => { const map = b.maps[fqbn.split(':').slice(0, 3).join(':')]; if (!map) fail({ message: 'Not installed.' }); return { name: 'Arduino Uno', options: [{ id: 'cpu', label: 'Processor', values: [['a', 'New Bootloader', true], ['b', 'Old Bootloader', false]] }], programmers: [['usbasp', 'USBasp'], ['isp', 'Arduino as ISP']], map }; },
+    find_headers: ({ headers }) => headers.map((header) => ({ header, sure: header !== 'odd.h', clear: header === 'DHT.h', boards: header === 'esp_now.h' ? ['ESP32'] : [], libraries: header === 'esp_now.h' ? [] : ['Best', 'Other'].map((n, i) => ({ id: `${n} ${header}`, name: `${n} ${header}`, author: 'Ann <a@b.c>', about: 'Reads <b>things</b>.', website: '', installed: '', versions: ['2.0.0', '1.0.0'], fits: true, size: 20000 })) })),
     libraries: ({ words }) => [{ id: 'Servo', name: 'Servo', author: 'Arduino', about: 'Controls <b>servo</b> motors.', website: '', installed: '1.2.2', versions: ['1.3.0', '1.2.2'], fits: true, size: 60000 },
       { id: 'RadarKit', name: 'RadarKit', author: 'Somebody', about: 'Draws radars.', website: '', installed: '', versions: ['2.0.0'], fits: false, size: 9000 }].filter((p) => p.name.toLowerCase().includes(words.toLowerCase())),
     board_packages: () => [{ id: 'esp32:esp32', name: 'esp32', author: 'Espressif', about: 'ESP32 boards', website: '', installed: '', versions: ['3.3.4'], fits: true, size: 0 }],
@@ -119,7 +120,7 @@ function fake([panels, maps]) {
     compile: async ({ onStep, background }) => {
       if (!background) await steps(sender(onStep), ['Compiling']);
       if (!b.installed) fail({ message: 'Support for arduino:avr is not installed.', missing: 'platform' });
-      if (b.broken) fail({ message: 'The sketch has errors.', output: 'motor.h:66: error', diagnostics: Array.isArray(b.broken) ? b.broken : [{ error: true, message: "expected ';' before '}' token <img src=x onerror=window.pwned=1>", file: 'C:\\Sketches\\radar\\motor.h', line: 65, column: 12 }] });
+      if (b.broken) fail({ message: 'The sketch has errors.', output: 'motor.h:66: error', headers: b.headers ?? [], diagnostics: Array.isArray(b.broken) ? b.broken : [{ error: true, message: "expected ';' before '}' token <img src=x onerror=window.pwned=1>", file: 'C:\\Sketches\\radar\\motor.h', line: 65, column: 12 }] });
       return { sections: [{ name: 'text', size: 5214, max: 32256 }], warnings: [], reused: false };
     },
     upload: async ({ onStep }) => { await steps(sender(onStep), ['Connecting', 'Comparing', 'Writing', 'Verifying']); return { board: 'ATmega328P', size: 5214, written: 256, repaired: 0, seconds: 1.4, baud: 57600, simulated: false }; },
@@ -350,6 +351,53 @@ await Promise.all([
     await answer(page, 'Install');
     await says(page, 'of 40 MB');
     await says(page, 'Uploaded and verified in 1.4 s. Wrote only the 0.3 KB that changed. Reading COM3 at 57600 baud.');
+  }),
+  check('missing libraries are found, and installed only when chosen', async (page) => {
+    const lost = (h, line) => ({ error: true, message: `${h}: No such file or directory`, file: 'C:\\Sketches\\radar\\radar.ino', line, column: 10 });
+    await bench(page, { broken: [lost('DHT.h', 1), lost('odd.h', 2), lost('esp_now.h', 3)], headers: ['DHT.h', 'odd.h', 'esp_now.h'] });
+    await page.click('#run');
+    await says(page, 'Not uploaded. DHT.h, odd.h and esp_now.h were not found.');
+    await page.locator('.errpill', { hasText: 'DHT.h was not found' }).waitFor();
+    await page.getByRole('button', { name: 'Find the libraries' }).click();
+    // A sure match is chosen already, one that only sounds alike is not.
+    await page.locator('input[value="Best DHT.h"]:checked').waitFor();
+    assert.equal(await page.locator('#page input:checked').count(), 1);
+    await page.locator('#page', { hasText: 'This comes with support for ESP32, and you chose Arduino Uno' }).waitFor();
+    assert.equal((await calls(page, 'change')).length, 0);
+    await page.waitForTimeout(400);
+    await shot(page, 'missing-libraries');
+    await page.click('text=Other odd.h');
+    await bench(page, { broken: false, headers: [] });
+    await page.getByRole('button', { name: 'Install 2 libraries and run' }).click();
+    await says(page, 'Uploaded and verified');
+    assert.deepEqual((await calls(page, 'change')).map((c) => c.change), ['Best DHT.h', 'Other odd.h'].map((id) => ({ do: 'addLibrary', id, version: '2.0.0' })));
+  }),
+  check('a sketch can be scanned for missing libraries, and the red line leads to them too', async (page) => {
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('missing');
+    await page.keyboard.press('Enter');
+    await says(page, 'No library is missing');
+    await bench(page, { broken: [{ error: true, message: 'DHT.h: No such file or directory', file: 'C:\\Sketches\\radar\\radar.ino', line: 1, column: 10 }], headers: ['DHT.h'] });
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('missing');
+    await page.keyboard.press('Enter');
+    await page.locator('h1', { hasText: 'Missing libraries' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    await shot(page, 'missing-line');
+    const [text, button] = await page.locator('.errpill').evaluate((e) => [...e.children].map((c) => c.getBoundingClientRect().top));
+    assert.equal(button, text, 'the button stands beside the message');
+    await page.locator('.errpill button').click();
+    await page.getByRole('button', { name: 'Install Best DHT.h and check again' }).waitFor();
+    await page.getByRole('button', { name: 'Search all libraries' }).click();
+    assert.equal(await page.locator('#page .search').inputValue(), 'DHT');
+  }),
+  check('licences of all parts can be read', async (page) => {
+    await page.keyboard.press('Control+,');
+    await page.locator('section', { hasText: 'Licences' }).getByRole('button', { name: 'Show' }).click();
+    await page.locator('summary', { hasText: 'espflash' }).click();
+    await page.locator('details[open] pre').first().waitFor();
+    await shot(page, 'licences');
   }),
   check('a board with a shared USB chip is asked about, not guessed', async (page) => {
     await page.click('#addr');

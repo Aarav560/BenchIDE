@@ -3,15 +3,19 @@
 // Needs the package webkit2gtk-driver. Uses a data folder of its own.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const shots = process.argv[2];
 if (shots) mkdirSync(shots, { recursive: true });
 const data = mkdtempSync(join(tmpdir(), 'bench-window-'));
-const env = { ...process.env, XDG_DATA_HOME: data, TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true' };
+// Libraries that a test installs must not land in the developer's own folder.
+const user = join(data, 'Arduino');
+const servo = join(process.env.ARDUINO_DIRECTORIES_USER ?? join(homedir(), 'Arduino'), 'libraries/Servo');
+if (existsSync(servo)) cpSync(servo, join(user, 'libraries/Servo'), { recursive: true });
+const env = { ...process.env, ARDUINO_DIRECTORIES_USER: user, XDG_DATA_HOME: data, TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true' };
 const driver = spawn('WebKitWebDriver', ['--port=4455'], { env, stdio: 'ignore' });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -328,6 +332,36 @@ try {
     await js('document.querySelector("[aria-label=\\"Close settings\\"]").click()');
   });
 
+  await check('missing libraries are found, installed and used (needs the Uno compiler and the internet)', async () => {
+    if (!compiler) return console.log('      skipped: no compiler');
+    const before = readFileSync(sketch, 'utf8');
+    await js('document.querySelector(".monaco-editor textarea, .monaco-editor .native-edit-context").focus()');
+    await keys('\uE010', CTRL);
+    for (const name of ['NewPing.h', 'ezButton.h']) {
+      await keys(ENTER + `#include <${name}>`);
+      await keys('\uE00C'); // closes the suggestions
+    }
+    await click('#run');
+    await until(async () => /NewPing\.h and ezButton\.h were not found/.test(await $text('#status')), 'both names', 60000);
+    await until(() => has('.errpill button'), 'the button on the line');
+    await wait(600);
+    await shot('missing-line');
+    await click('.errpill button');
+    await until(() => js('return document.querySelectorAll("#page input:checked").length === 2'), 'two clear choices', 30000);
+    await wait(500);
+    await shot('missing-page');
+    assert.ok(!existsSync(join(user, 'libraries/NewPing')));
+    await click('#page .key.main');
+    await until(async () => /^Simulated/.test(await $text('#status')), 'the build to go on', 90000);
+    assert.ok(existsSync(join(user, 'libraries/NewPing')) && existsSync(join(user, 'libraries/ezButton')));
+    await js('document.querySelector(".monaco-editor textarea, .monaco-editor .native-edit-context").focus()');
+    for (let i = 0; i < 40 && readFileSync(sketch, 'utf8') !== before; i++) {
+      await keys('z', CTRL);
+      await wait(1100);
+    }
+    assert.equal(readFileSync(sketch, 'utf8'), before);
+  });
+
   await check('a real mistake is shown at its line (needs the Uno compiler)', async () => {
     if (!compiler) return console.log('      skipped: no compiler');
     const before = readFileSync(sketch, 'utf8');
@@ -345,7 +379,7 @@ try {
   });
 
   await check('everything is back after a restart', async () => {
-    await click('#tiles [aria-label=Radar]');
+    if (!(await has('#tiles [aria-label=Radar][aria-pressed=true]'))) await click('#tiles [aria-label=Radar]');
     await wait(500);
     await call('DELETE', session);
     await wait(700);

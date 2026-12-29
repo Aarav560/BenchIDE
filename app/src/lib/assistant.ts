@@ -20,6 +20,14 @@ async function allowed(what: string, question: Pick<Question, 'title' | 'detail'
 
 const errors = () => (app.marks.length ? app.marks.map((m) => `${m.file}:${m.line}:${m.column}: ${m.error ? 'error' : 'warning'}: ${m.message}`).join('\n') : app.output || 'The last build had no errors.');
 
+/** Libraries for the headers that the last build did not find. */
+async function suggestions() {
+  const { headers } = app.absent;
+  if (!headers.length) return '';
+  const found = await backend.findHeaders(headers, app.fqbn ?? '').catch(() => []);
+  return found.map((f) => `\n${f.header}: ${f.libraries.length ? `${f.sure ? 'provided by' : 'libraries with a similar name:'} ${f.libraries.slice(0, 4).map((p) => p.id).join(', ')}` : 'no library in the list has it'}`).join('');
+}
+
 const tools: Record<string, (a: Record<string, unknown>) => unknown> = {
   read_project: () => {
     const { sketch, file, pinned } = app.space!;
@@ -29,7 +37,7 @@ const tools: Record<string, (a: Record<string, unknown>) => unknown> = {
   get_errors: errors,
   compile: async () => {
     if (app.phase) throw new Error('The app is busy with another build or upload. Try again shortly.');
-    return (await app.run('verify')) ? app.status : `${app.status}\n${errors()}`;
+    return (await app.run('verify')) ? app.status : `${app.status}\n${errors()}${await suggestions()}`;
   },
   upload: async () => {
     const board = app.board;

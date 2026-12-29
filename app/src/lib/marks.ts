@@ -1,5 +1,5 @@
 // Where compiler messages belong in the text.
-export interface Mark { file: string; line: number; column: number; message: string; error: boolean }
+export interface Mark { file: string; line: number; column: number; message: string; error: boolean; /** The header that was not found. */ header?: string }
 export interface Edit { from: number; to: number; lines: number }
 
 /** The code of a line, without a comment at its end. Quotes are respected, so "http://" stays whole. */
@@ -10,6 +10,8 @@ const code = (line: string) => /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?!\/\/|
  * If the word they name is the first of its line, the mistake is at the end of the code before it.
  */
 export function settle(mark: Mark, text: string): Mark {
+  const absent = /^(\S+\.(?:h|hh|hpp)): No such file or directory$/.exec(mark.message)?.[1];
+  if (absent) return { ...mark, header: absent, message: `${absent} was not found` };
   if (!/^expected (?:[‘'],[’'] or )?[‘'];[’'] before /.test(mark.message)) return mark;
   const lines = text.split(/\r?\n/);
   const at = mark.line - 1;

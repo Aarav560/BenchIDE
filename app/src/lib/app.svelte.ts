@@ -96,7 +96,7 @@ class App {
   output = $state('');
   bar = $state<Bar | null>(null);
   /** Covers the editor and the views. */
-  page = $state<'packages' | 'settings' | 'creator' | null>(null);
+  page = $state<'packages' | 'settings' | 'creator' | 'missing' | 'licences' | null>(null);
   /** What Libraries and boards shows. */
   shelf = $state<Shelf>('libraries');
   /** The module that is open in the module creator, or null for a new one. */
@@ -108,6 +108,10 @@ class App {
   outside = $state.raw<{ path: string; text: string; line: number } | null>(null);
   /** Goes up with every edit, so views that read the code know when to look again. */
   edits = $state(0);
+  /** Headers that the last build did not find, and what the user wanted when it stopped. */
+  absent = $state.raw<{ headers: string[]; mode: Mode }>({ headers: [], mode: 'verify' });
+  /** What the search for libraries starts with. */
+  lookup = '';
   /** Goes up when libraries or boards were installed or removed. */
   installed = $state(0);
   /** Goes up with every finished build. */
@@ -1005,8 +1009,11 @@ class App {
     }
   }
 
-  private mark(s: Space, p: Pick<Problem, 'diagnostics' | 'output'>) {
+  private mark(s: Space, p: Pick<Problem, 'diagnostics' | 'output'> & { headers?: string[] }, mode?: Mode) {
     this.found++;
+    const headers = p.headers ?? [];
+    // A check while typing changes nothing in the open page, nor what the user wanted.
+    if (mode || headers.join() !== this.absent.headers.join()) this.absent = { headers, mode: mode ?? 'verify' };
     this.marks = p.diagnostics.map((d) => {
       const file = this.inSketch(s, d.file);
       const text = s.sketch.files.find((f) => f.name === file)?.text;
@@ -1099,12 +1106,15 @@ class App {
 
   /** The build failed: point at the line, or offer what is missing. */
   private refuse(s: Space, p: Problem, mode: Mode) {
-    this.mark(s, p);
+    this.mark(s, p, mode);
     const not = mode === 'verify' ? 'Did not compile.' : 'Not uploaded.';
     const output = p.output ? { label: 'Compiler output', run: () => this.show('output') } : null;
     const first = this.marks.find((m) => m.error);
-    if (first && s.sketch.files.some((f) => f.name === first.file)) {
-      s.file = first.file;
+    const mine = first && s.sketch.files.some((f) => f.name === first.file);
+    if (mine) s.file = first.file;
+    // Also when a library needs another one that is not there.
+    if (p.headers.length) return this.say(`${not} ${listed(p.headers)} ${p.headers.length > 1 ? 'were' : 'was'} not found.`, { label: p.headers.length > 1 ? 'Find the libraries' : 'Find the library', run: () => (this.page = 'missing') });
+    if (mine) {
       const where = first.file === s.sketch.files[0]!.name ? '' : ` of ${first.file}`;
       const others = this.marks.filter((m) => m.error).length - 1;
       return this.say(`${not} Line ${first.line}${where} has an error.${others > 0 ? ` ${others} more ${others > 1 ? 'follow' : 'follows'}; F8 goes to the next.` : ''}`, output);
@@ -1112,6 +1122,15 @@ class App {
     if (first) return this.say(`${not} ${first.message}, in ${first.file.split('/').pop()}.`, output);
     if (p.missing === 'platform') return this.say(p.message, { label: 'Install it', run: () => void this.install(mode) });
     this.fail(p, output);
+  }
+
+  /** Compiles only to see which libraries are missing. */
+  async scan() {
+    if (this.phase) return;
+    this.absent = { headers: [], mode: 'verify' };
+    const good = await this.run('verify');
+    if (this.absent.headers.length) this.page = 'missing';
+    else if (good) this.say('No library is missing. The sketch compiles.');
   }
 
   /** Installs support for the chosen board, then goes on with what needed it. */
@@ -1176,6 +1195,9 @@ class App {
     if (await this.task('Burning', () => backend.burnBootloader(board.port, fqbn, s.programmer))) this.say('The bootloader was burned.');
   }
 }
+
+/** “a, b and c”. */
+export const listed = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 /** The time of day of a moment on the window's clock. */
 export function clock(t: number): string {

@@ -198,6 +198,12 @@
       const text = document.createElement('span'); // compiler text is data, so never markup
       text.textContent = m.message;
       node.append(text);
+      if (m.header) {
+        const find = document.createElement('button');
+        find.textContent = 'Find the library';
+        find.onclick = () => (app.page = 'missing');
+        node.append(find);
+      }
       return {
         getId: () => `error-${i}`, getDomNode: () => node, suppressMouseDown: true,
         getPosition: () => ({ position: { lineNumber: m.line, column: model.getLineMaxColumn(m.line) }, preference: [monaco.editor.ContentWidgetPositionPreference.EXACT] }),
@@ -231,8 +237,9 @@
   #ed :global(.errband.edge) { box-shadow: inset 3px 0 var(--err); }
   #ed :global(.errline) { color: var(--err) !important; font-weight: 600; }
   #ed :global(.warnband) { background: color-mix(in srgb, var(--warn) 11%, transparent); } #ed :global(.warnline) { color: var(--warn) !important; }
-  #ed :global(.errpill) { padding-left: 22px; pointer-events: none; }
-  #ed :global(.errpill span) { display: block; height: 21px; padding: 0 9px; border-radius: 7px; background: var(--err); color: var(--errink); font: 500 13px/21px var(--ui); white-space: nowrap; animation: slide .38s cubic-bezier(.2, 1.25, .4, 1); }
+  #ed :global(.errpill) { padding-left: 22px; white-space: nowrap; pointer-events: none; }
+  #ed :global(.errpill button) { margin-left: 6px; pointer-events: auto; height: 21px; padding: 0 9px; border: 0; border-radius: 7px; background: var(--lift); color: var(--ink); font: 500 13px/21px var(--ui); white-space: nowrap; cursor: pointer; } #ed :global(.errpill button:hover) { background: var(--line); }
+  #ed :global(.errpill span) { display: inline-block; vertical-align: top; height: 21px; padding: 0 9px; border-radius: 7px; background: var(--err); color: var(--errink); font: 500 13px/21px var(--ui); white-space: nowrap; animation: slide .38s cubic-bezier(.2, 1.25, .4, 1); }
   @keyframes -global-slide { from { opacity: 0; transform: translateX(70px); } }
   #ed :global(.monaco-editor) { outline: none; --vscode-editorStickyScroll-shadow: transparent; }
 </style>
