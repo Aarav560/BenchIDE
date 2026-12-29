@@ -110,6 +110,11 @@
     {/if}
   </section>
 
+  <section>
+    <h2>Licences</h2>
+    <div class="line"><span>The work of others in BenchIDE, and its terms</span><button class="key" onclick={() => (app.page = 'licences')}>Show</button></div>
+  </section>
+
   {#if here}
     <section>
       <h2>Uninstall</h2>

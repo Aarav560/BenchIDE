@@ -24,6 +24,12 @@ npx tauri dev
 
 An earlier build, by the owner: the window and the simulated board work. Everything added since then has only run on Linux and in Chromium.
 
+## Missing libraries
+
+When a sketch includes a file that no installed library has, **Find the library** appears beside the message and on the red line. The page behind it lists the libraries that have the file, with the best one chosen if it is clear which is meant. Nothing is installed before the button is pressed; then the build goes on. **Find missing libraries** in the command bar and **Scan this sketch** in the library list do the same without waiting for a failed Run.
+
+Arduino's list names no headers for half of the libraries. `tools/headers.py` read them from the archives of all libraries on 29 December 2026. A library that is newer than that and whose author names no headers is found by its name only.
+
 ## Replacing `arduino-cli`
 
 Done with version 0.5.0. The app neither contains nor starts `arduino-cli` or Arduino's language server. The compilers and upload tools of each board still come with its package, and `clangd` still reads the code for suggestions.
@@ -59,6 +65,8 @@ The sketches are the app's own and the examples of each package. Those that fail
 | 60 frames a second with radar, plot and Serial live while typing | Measured in Chromium, which WebView2 is built on: median and 95% 16.7 ms |
 | Completion, parameter hints, formatting | The real `clangd` in the real window |
 | Compiling, exporting | Real compilers, and our engine's own tests for the Uno (also as a Windows program under Wine) and the ESP32 |
+| Missing libraries | The real Linux window: a sketch without NewPing and ezButton, both found, downloaded and compiled by one press. The offers for 40 common headers were read through by hand |
+| Licences | 340 parts, each with its text; read in the real list and in Chromium |
 | Pinned projects build without the internet | Real compiler, with the network cut off |
 | Panels cannot reach the app, the network or the page; an endless loop is stopped | A hostile panel, in Chromium. In the real Linux window, without the loop |
 | Pin maps | Read from 57 real board packages: 886 of 919 boards. The drawn boards are checked pin by pin against their packages |
@@ -78,8 +86,8 @@ The sketches are the app's own and the examples of each package. Those that fail
 ## Not tested
 
 - **No real board has been used.** That covers uploading, resetting, unplugging, crashes from a real chip, live pin levels, programmers and bootloaders.
-- **Version 0.5.0 has not run on a real Windows.** The installer and its uninstaller ran in Wine only.
-- Installing libraries and boards by clicking in the app: the screens ran with a scripted backend, and the code behind them on its own.
+- **Version 0.6.0 has not run on a real Windows.** The installer and its uninstaller ran in Wine only.
+- Installing boards, and libraries from the library list, by clicking in the app: the screens ran with a scripted backend, and the code behind them on its own.
 - Drawn pin layouts against real boards.
 - Map images: openstreetmap.org could not be reached from here.
 - Views in a window of their own: in Chromium, not in the real app.

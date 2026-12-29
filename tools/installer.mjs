@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { collect } from './licences.mjs';
 
 const windows = process.platform === 'win32';
 const target = windows ? 'x86_64-pc-windows-msvc' : 'x86_64-pc-windows-gnu';
@@ -41,7 +42,7 @@ const config = `${folder}/installer.json`;
 writeFileSync(config, JSON.stringify({
   bundle: {
     externalBin: [...TOOLS.map(([name]) => name), 'benchctl'].map((name) => `${folder}/${name}`),
-    resources: { [`${root}LICENSE`]: 'LICENSE.txt', [`${root}docs/THIRD-PARTY.md`]: 'THIRD-PARTY.md' },
+    resources: { [`${root}LICENSE`]: 'LICENSE.txt', [`${root}docs/THIRD-PARTY.md`]: 'THIRD-PARTY.md', [collect().file]: 'LICENCES.txt' },
   },
 }));
 execFileSync(process.execPath, [`${root}app/node_modules/@tauri-apps/cli/tauri.js`, 'build', '--target', target, '--config', config], { cwd: `${root}app`, stdio: 'inherit' });

@@ -17,6 +17,7 @@ Status: **works** (tried on Windows by the owner), **built** (in the app and tes
 | Upload to other boards | built, never run | With the tool of the board's package. No such board was available |
 | Examples from boards and libraries | built | Opened as a copy in the sketchbook |
 | Library manager, zip libraries, Git libraries | built | Lists what else will be installed before anything is |
+| Finding missing libraries | built, not in the Arduino IDE | Finds all missing `#include`s of a sketch at once and offers libraries that have them |
 | Board manager, extra board addresses | built | 14 makers' lists can be added with one click |
 | Export compiled binary | built | Checked with the real compiler |
 | Upload with a programmer, burn bootloader | built, never run | Needs a programmer. Burning asks first |

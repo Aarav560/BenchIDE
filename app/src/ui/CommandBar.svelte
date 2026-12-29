@@ -55,6 +55,7 @@
           { label: 'New sketch', icon: 'plus', hint: 'Ctrl+N', run: () => app.newSketch() },
           { label: 'Open the radar example', icon: 'radar', run: () => app.openExample() },
           { label: 'Libraries and boards', icon: 'packages', run: () => (app.page = 'packages') },
+          { label: 'Find missing libraries', icon: 'packages', hint: 'Scans this sketch', run: () => app.scan() },
           { label: 'Settings', icon: 'settings', hint: 'Ctrl+,', run: () => (app.page = 'settings') },
           { label: 'Colours and fonts', icon: 'settings', run: () => (app.page = 'settings') },
           { label: 'Format the code', icon: 'output', hint: 'Ctrl+T', run: () => app.format() },
@@ -70,6 +71,7 @@
           ...(app.wire.connected ? [{ label: 'Disconnect', icon: 'close', hint: 'Frees the port', run: disconnect } satisfies Item] : []),
           { label: 'Toggle sidebar', icon: 'side', hint: 'Ctrl+B', run: () => app.side.to(1 - app.side.target) },
           { label: app.prefs.reduced ? 'Turn animation on' : 'Reduce animation', icon: 'plot', run: () => app.setPreferences({ reduced: !app.prefs.reduced }) },
+          { label: 'Licences', icon: 'file', run: () => (app.page = 'licences') },
           { label: 'Uninstall BenchIDE', icon: 'close', hint: 'Asks first', run: () => (app.page = 'settings') },
           { label: 'Remove this sketch from the sidebar', icon: 'close', hint: 'Keeps its files', run: () => app.forget() },
         ];
