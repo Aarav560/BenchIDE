@@ -42,7 +42,7 @@ pub struct Library {
     pub(crate) author: String,
     pub(crate) about: String,
     pub(crate) website: String,
-    headers: Vec<String>,
+    pub(crate) headers: Vec<String>,
 }
 
 impl Library {

@@ -202,6 +202,18 @@ fn begin<'a>(
     })
 }
 
+/// Makes an empty header in `folder`. `false` if its name would lead out of there.
+fn blank(folder: &Path, header: &str) -> Result<bool, Error> {
+    let name = Path::new(header);
+    if header.contains(':') || !name.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        return Ok(false);
+    }
+    let file = folder.join(name);
+    fs::create_dir_all(file.parent().unwrap_or(folder))?;
+    fs::write(file, "")?;
+    Ok(true)
+}
+
 /// Reads what `gcc -E -dM -v` prints: the names it defines, and the folders where it looks for headers.
 fn own_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
@@ -525,13 +537,24 @@ impl Build<'_> {
         let mut queue: Vec<(PathBuf, Option<usize>)> = vec![(merged_path, None)];
         queue.extend(others.iter().map(|p| (p.clone(), None)));
         let own = queue.len();
-        // Sources are looked at several at once. A result counts only if no library was added since.
+        // Headers that nothing provides. Empty files take their place, so that the next one is found too and the user
+        // hears of all of them at once.
+        let blanks = self.folder.join("scan/absent");
+        let _ = fs::remove_dir_all(&blanks);
+        let mut lost: Vec<(String, String)> = Vec::new();
+        // Sources are looked at several at once. A result counts only if nothing was added since.
         let mut results: HashMap<usize, (usize, (bool, String))> = HashMap::new();
         let batch = std::thread::available_parallelism().map_or(2, usize::from) * 2;
         let mut n = 0;
         while n < queue.len() {
-            if results.get(&n).is_none_or(|(count, _)| *count != libraries.len()) {
-                let includes = self.includes(&libraries);
+            if results
+                .get(&n)
+                .is_none_or(|(count, _)| *count != libraries.len() + lost.len())
+            {
+                let mut includes = self.includes(&libraries);
+                if !lost.is_empty() {
+                    includes = format!("{includes} {}", include(&blanks));
+                }
                 let until = queue.len().min(n + batch);
                 let found = self.parallel(until - n, |i| {
                     let (source, library) = &queue[n + i];
@@ -545,7 +568,7 @@ impl Build<'_> {
                     found
                         .into_iter()
                         .enumerate()
-                        .map(|(i, r)| (n + i, (libraries.len(), r))),
+                        .map(|(i, r)| (n + i, (libraries.len() + lost.len(), r))),
                 );
             }
             let Some((_, (good, output))) = results.get(&n) else {
@@ -564,11 +587,23 @@ impl Build<'_> {
                     libraries.push(library.clone());
                     continue;
                 }
-                if n < own && !self.patient {
-                    return Err(self.failed(output.clone()));
+                if n < own && !lost.iter().any(|(h, _)| h == header) {
+                    let blank = blank(&blanks, header)?;
+                    lost.push((header.to_string(), output.clone()));
+                    if blank {
+                        continue;
+                    }
                 }
             }
             n += 1;
+        }
+        if !lost.is_empty() && !self.patient {
+            return Err(self.failed(
+                lost.into_iter()
+                    .map(|(_, output)| output)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ));
         }
         let good = results.get(&0).is_some_and(|(_, (good, _))| *good);
         self.write_sketch(&cpp, good.then_some(&preprocessed))?;
@@ -584,7 +619,7 @@ impl Build<'_> {
         files.sort();
         files.dedup();
         // One that failed for another reason, such as `#error`, may have more to say later.
-        if (0..queue.len()).all(|n| results.get(&n).is_some_and(|(_, (good, _))| *good)) {
+        if lost.is_empty() && (0..queue.len()).all(|n| results.get(&n).is_some_and(|(_, (good, _))| *good)) {
             let scan = Scan {
                 key,
                 libraries: libraries.iter().map(|l| l.path.clone()).collect(),

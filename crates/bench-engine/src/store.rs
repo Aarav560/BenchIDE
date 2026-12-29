@@ -2,11 +2,12 @@
 //!
 //! The folders and files are those of the Arduino IDE, which goes on seeing what we install, and the other way round.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -130,11 +131,51 @@ struct Listed {
     about: String,
     website: String,
     architectures: Vec<String>,
+    headers: Vec<String>,
+    /// How many other libraries need it: the best sign of what people use.
+    needed: usize,
     /// Everything that a search looks at, in small letters.
     words: String,
     /// Newest first.
     releases: Vec<Release>,
 }
+
+/// What could provide a header that was not found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Sought {
+    pub header: String,
+    /// The best first.
+    pub libraries: Vec<Package>,
+    /// Whether these libraries are known to have it. If not, only their names are alike.
+    pub sure: bool,
+    /// Whether the first one is clearly what the sketch means.
+    pub clear: bool,
+    /// Boards whose support brings it, if it is not for the chosen board.
+    pub boards: Vec<String>,
+}
+
+/// The headers of libraries that their authors do not list. Written by `tools/headers.py`.
+static HEADERS: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+    include_str!("headers.txt")
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .collect()
+});
+
+/// Headers of a chip's own software, by how they begin, and the boards that have it.
+const OF_CHIPS: [(&str, &str, &str); 10] = [
+    // Arduino's library of this name is only for an old shield. Nearly every sketch means that of the ESP32.
+    ("WiFi.h", "esp32", "ESP32"),
+    ("esp_", "esp32", "ESP32"),
+    ("driver/", "esp32", "ESP32"),
+    ("freertos/", "esp32", "ESP32"),
+    ("BluetoothSerial.h", "esp32", "ESP32"),
+    ("ESP8266", "esp8266", "ESP8266"),
+    ("avr/", "avr", "Arduino Uno, Nano and Mega"),
+    ("util/delay.h", "avr", "Arduino Uno, Nano and Mega"),
+    ("hardware/", "rp2040", "Raspberry Pi Pico"),
+    ("pico/", "rp2040", "Raspberry Pi Pico"),
+];
 
 type Shelf = Arc<BTreeMap<String, Listed>>;
 
@@ -483,11 +524,11 @@ impl Store {
         for line in index.libraries {
             all.entry(line.name.clone()).or_default().push(line);
         }
-        let shelf: Shelf = Arc::new(
+        let shelf: Shelf = Arc::new(counted(
             all.into_iter()
                 .filter_map(|(n, lines)| Some((n, listed(lines)?)))
                 .collect(),
-        );
+        ));
         *kept = Some((time, shelf.clone()));
         Ok(shelf)
     }
@@ -512,18 +553,45 @@ impl Store {
             )
         });
         found.truncate(MOST);
-        let package = |l: &Listed| Package {
-            id: l.name.clone(),
-            name: l.name.clone(),
-            author: l.author.clone(),
-            about: l.about.clone(),
-            website: l.website.clone(),
-            installed: mine.get(&l.name).cloned().unwrap_or_default(),
-            versions: l.releases.iter().map(|r| r.version.clone()).collect(),
-            fits: fits(&l.architectures, fqbn),
-            size: l.releases[0].remote.size,
-        };
-        Ok(found.into_iter().map(package).collect())
+        Ok(found.into_iter().map(|l| l.package(&mine, fqbn)).collect())
+    }
+
+    /// Looks for libraries that have these headers.
+    pub fn find_headers(&self, headers: &[String], fqbn: &str) -> Result<Vec<Sought>, Error> {
+        let shelf = self.shelf()?;
+        let mine: HashMap<String, String> = self.own().into_iter().map(|l| (l.name, l.version)).collect();
+        let (package, architecture) = halves(fqbn)?;
+        let others: Vec<(String, Vec<Library>)> = self
+            .platforms()
+            .into_iter()
+            .filter(|p| p.package != package || p.architecture != architecture)
+            .map(|p| (p.name(), Library::all(&p.path.join("libraries"), Place::Platform)))
+            .collect();
+        let wanted = headers.iter().map(|header| {
+            let (found, sure) = providers(&shelf, header, fqbn);
+            let best = found.first().filter(|l| sure && fits(&l.architectures, fqbn));
+            let good = best.is_some_and(|l| found.len() == 1 || l.needed > 2 || bare(&l.name) == stem(header));
+            let of = OF_CHIPS
+                .iter()
+                .find(|(start, chip, _)| header.starts_with(start) && *chip != architecture);
+            let boards: Vec<String> = match of {
+                Some((_, _, name)) => vec![(*name).to_string()],
+                None if good => Vec::new(),
+                None => others
+                    .iter()
+                    .filter(|(_, libraries)| libraries.iter().any(|l| l.headers.contains(header)))
+                    .map(|(name, _)| name.clone())
+                    .collect(),
+            };
+            Sought {
+                header: header.clone(),
+                libraries: found.into_iter().take(8).map(|l| l.package(&mine, fqbn)).collect(),
+                sure,
+                clear: good && boards.is_empty(),
+                boards,
+            }
+        });
+        Ok(wanted.collect())
     }
 
     /// The user's own libraries.
@@ -1078,6 +1146,78 @@ fn list_file(url: &str) -> Option<String> {
     (plain(&name).is_ok() && name.ends_with(".json")).then_some(name)
 }
 
+impl Listed {
+    /// `mine` are the installed libraries with their versions.
+    fn package(&self, mine: &HashMap<String, String>, fqbn: &str) -> Package {
+        Package {
+            id: self.name.clone(),
+            name: self.name.clone(),
+            author: self.author.clone(),
+            about: self.about.clone(),
+            website: self.website.clone(),
+            installed: mine.get(&self.name).cloned().unwrap_or_default(),
+            versions: self.releases.iter().map(|r| r.version.clone()).collect(),
+            fits: fits(&self.architectures, fqbn),
+            size: self.releases[0].remote.size,
+        }
+    }
+}
+
+/// Adds up how many libraries need each one.
+fn counted(mut all: BTreeMap<String, Listed>) -> BTreeMap<String, Listed> {
+    let needs: Vec<String> = all
+        .values()
+        .flat_map(|l| l.releases[0].needs.iter().map(|n| n.name.clone()))
+        .collect();
+    for name in needs {
+        if let Some(library) = all.get_mut(&name) {
+            library.needed += 1;
+        }
+    }
+    all
+}
+
+/// A name without anything that people write differently.
+fn bare(name: &str) -> String {
+    let letters = name.chars().filter(char::is_ascii_alphanumeric);
+    letters.map(|c| c.to_ascii_lowercase()).collect()
+}
+
+fn stem(header: &str) -> String {
+    bare(
+        Path::new(header)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default(),
+    )
+}
+
+/// The libraries for a header, the best first, and whether they are known to have it.
+fn providers<'a>(shelf: &'a BTreeMap<String, Listed>, header: &str, fqbn: &str) -> (Vec<&'a Listed>, bool) {
+    let stem = stem(header);
+    let mut found: Vec<&Listed> = shelf
+        .values()
+        .filter(|l| l.headers.iter().any(|h| h.eq_ignore_ascii_case(header)))
+        .collect();
+    let sure = !found.is_empty();
+    if !sure && stem.len() > 3 {
+        found.extend(shelf.values().filter(|l| bare(&l.name).contains(&stem)));
+    }
+    found.sort_by_cached_key(|l| {
+        let named = bare(&l.name) == stem;
+        // Something that nobody uses must not come first only because it claims to run on every board.
+        let trusted = named || l.needed > 0;
+        (
+            !trusted,
+            !fits(&l.architectures, fqbn),
+            Reverse(l.needed),
+            !named,
+            l.name.to_lowercase(),
+        )
+    });
+    (found, sure)
+}
+
 /// All versions of one library as one.
 fn listed(mut lines: Vec<Line>) -> Option<Listed> {
     lines.sort_by(|a, b| compare(&b.version, &a.version));
@@ -1100,6 +1240,12 @@ fn listed(mut lines: Vec<Line>) -> Option<Listed> {
         about: first.sentence.clone(),
         website: first.website.clone(),
         architectures: first.architectures.clone(),
+        headers: {
+            let known = HEADERS.get(first.name.as_str()).copied().unwrap_or_default();
+            let listed = first.includes.iter().map(|h| h.trim());
+            listed.chain(known.split_whitespace()).map(String::from).collect()
+        },
+        needed: 0,
         releases: lines
             .into_iter()
             .map(|l| Release {
@@ -1515,5 +1661,36 @@ mod tests {
         assert!(store.install_from(&root.join("empty.zip").to_string_lossy()).is_err());
         assert_eq!(store.libraries("")[0].installed, "2.0.0");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn libraries_are_found_by_their_headers() {
+        let line = |name: &str, architectures: &str, headers: &[&str], needs: &[&str]| {
+            let line = json!({
+                "name": name, "version": "1.0.0", "url": "", "archiveFileName": "", "architectures": [architectures],
+                "providesIncludes": headers, "dependencies": needs.iter().map(|n| json!({ "name": n })).collect::<Vec<_>>(),
+            });
+            (
+                name.to_string(),
+                listed(vec![serde_json::from_value(line).unwrap()]).unwrap(),
+            )
+        };
+        let shelf = counted(BTreeMap::from([
+            line("A copy", "*", &["Servo.h"], &[]),
+            line("Servo", "avr", &["Servo.h"], &[]),
+            line("Arm", "*", &["Arm.h"], &["Servo"]),
+            // From our own table.
+            line("DHT sensor library", "*", &[], &[]),
+            line("Big-Display Driver", "*", &["other.h"], &[]),
+        ]));
+        let names = |header: &str, fqbn: &str| {
+            let (found, sure) = providers(&shelf, header, fqbn);
+            (found.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), sure)
+        };
+        assert_eq!(names("Servo.h", "a:avr:uno"), (vec!["Servo", "A copy"], true));
+        assert_eq!(names("servo.h", "a:esp32:x"), (vec!["Servo", "A copy"], true));
+        assert_eq!(names("DHT.h", "a:avr:uno"), (vec!["DHT sensor library"], true));
+        assert_eq!(names("BigDisplay.h", "a:avr:uno"), (vec!["Big-Display Driver"], false));
+        assert_eq!(names("no.h", "a:avr:uno"), (vec![], false));
     }
 }

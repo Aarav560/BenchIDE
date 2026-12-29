@@ -18,7 +18,7 @@ mod version;
 
 pub use build::{Built, Job, Reading, build, read};
 pub use config::{Config, Profile, Wanted};
-pub use gcc::Diagnostic;
+pub use gcc::{Diagnostic, absent_headers};
 pub use hardware::{Board, Folders, Pins};
 pub use props::{Map, foreign, split};
 pub use prototypes::Insertion;

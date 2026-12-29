@@ -120,6 +120,11 @@ impl Platform {
         &self.boards
     }
 
+    /// What its maker calls it.
+    pub fn name(&self) -> String {
+        self.properties.get("name").map_or_else(|| self.id(), String::from)
+    }
+
     pub fn id(&self) -> String {
         format!("{}:{}", self.package, self.architecture)
     }

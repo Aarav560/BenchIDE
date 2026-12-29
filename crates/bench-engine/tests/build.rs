@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
-use bench_engine::{Built, Error, Folders, Job, build};
+use bench_engine::{Built, Error, Folders, Job, absent_headers, build};
 
 struct Setup {
     folder: PathBuf,
@@ -154,6 +154,22 @@ fn errors_are_placed_in_the_users_files() {
     };
     assert!(diagnostics[0].message.contains("NoSuchLibrary.h"), "{diagnostics:?}");
     assert_eq!(diagnostics[0].line, 1);
+
+    // Several at once. One stands behind a condition that does not hold, one in a header of the sketch.
+    setup.write(
+        "blink/blink.ino",
+        "#include <First.h>\n#if 0\n#include <Never.h>\n#endif\n#include <sub/Second.h>\n#include \"other.h\"\nvoid setup() { }\nvoid loop() { }\n",
+    );
+    setup.write("blink/other.h", "#include <Third.h>\n");
+    let Err(Error::Sketch { diagnostics, .. }) = setup.build() else {
+        panic!("must fail")
+    };
+    assert_eq!(absent_headers(&diagnostics), ["First.h", "sub/Second.h", "Third.h"]);
+    assert_eq!(diagnostics.iter().map(|d| d.line).collect::<Vec<_>>(), [1, 5, 1]);
+    setup.write(
+        "blink/blink.ino",
+        "#include <NoSuchLibrary.h>\nvoid setup() { }\nvoid loop() { }\n",
+    );
 
     // A library that is installed afterwards is found.
     setup.write("user/libraries/NoSuchLibrary/NoSuchLibrary.h", "\n");

@@ -76,6 +76,20 @@ pub fn absent_header(output: &str) -> Option<&str> {
     ABSENT.captures(output).and_then(|m| m.get(1)).map(|m| m.as_str())
 }
 
+/// All headers that were not found, each once.
+pub fn absent_headers(diagnostics: &[Diagnostic]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for d in diagnostics.iter().filter(|d| d.error) {
+        if let Some(header) = d.message.strip_suffix(": No such file or directory")
+            && [".h", ".hpp", ".hh"].iter().any(|e| header.ends_with(e))
+            && !found.iter().any(|f| f == header)
+        {
+            found.push(header.into());
+        }
+    }
+    found
+}
+
 /// The files a `.d` file names as needed, as `make` would read them.
 pub fn dependencies(text: &str) -> Vec<String> {
     let mut out = Vec::new();

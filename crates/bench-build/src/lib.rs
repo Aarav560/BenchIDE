@@ -16,9 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bench_engine::store::Store;
 use bench_engine::{Config, Error, Folders};
 
-pub use bench_engine::store::{BoardOption, Dependency, Example, Package};
+pub use bench_engine::store::{BoardOption, Dependency, Example, Package, Sought};
 pub use bench_engine::upload::Tools;
-pub use bench_engine::{Diagnostic, Section, Step as Install};
+pub use bench_engine::{Diagnostic, Section, Step as Install, absent_headers};
 pub use language::LanguageServer;
 pub use lock::{Lock, Pinned};
 pub use packages::{BoardDetails, Catalog};

@@ -7,7 +7,9 @@ use bench_engine::{Error, Profile, Step};
 use serde::Serialize;
 
 use crate::pins::{BoardMap, board_map};
-use crate::{BoardOption, BuildError, Compiler, Dependency, Example, Lock, Package, Properties, away, cache, follow};
+use crate::{
+    BoardOption, BuildError, Compiler, Dependency, Example, Lock, Package, Properties, Sought, away, cache, follow,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BoardDetails {
@@ -90,6 +92,13 @@ impl Catalog {
         self.lists().await?;
         let (words, fqbn) = (words.to_string(), fqbn.to_string());
         self.ask(move |s| s.search_libraries(&words, &fqbn)).await
+    }
+
+    /// Libraries that have these headers.
+    pub async fn find_headers(&self, headers: Vec<String>, fqbn: &str) -> Result<Vec<Sought>, BuildError> {
+        self.lists().await?;
+        let fqbn = fqbn.to_string();
+        self.ask(move |s| s.find_headers(&headers, &fqbn)).await
     }
 
     /// Libraries the user has installed, with newer versions if there are any.
