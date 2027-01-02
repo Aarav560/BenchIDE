@@ -112,7 +112,11 @@ function fake([panels, maps]) {
     open_assistant: ({ onCall }) => { b.call = sender(onCall); }, close_assistant: () => { b.call = null; }, answer_assistant: (a) => { (b.answers ??= {})[a.id] = a; },
     record: () => null, stop_recording: () => null, save_text: ({ text }) => { b.saved = text; }, tile: async () => new Promise((done) => { const c = document.createElement('canvas'); c.width = c.height = 256; c.getContext('2d').fillRect(0, 0, 128, 128); c.toBlob(async (b) => done(await b.arrayBuffer())); }),
     boards: () => [...b.ports, { port: 'Simulator', fqbn: 'arduino:avr:uno', name: 'Simulated Uno', simulated: true }],
-    open_example: ({ name }) => (name ? { folder: `C:\\Sketches\\${name}`, name, files: [{ name: `${name}.ino`, text: '// example\n' }] } : sketch()), share_module: () => null, open_sketch: sketch,
+    new_sketch: ({ path }) => { const name = path.split('\\').pop(); return { folder: path, name, files: [{ name: `${name}.ino`, text: 'void setup() {}\nvoid loop() {}\n' }] }; },
+    split_sketch: ({ name }) => { const own = name.slice(0, -4); const text = b.disk[name]; delete b.disk[name]; return { folder: `C:\\Sketches\\${own}`, name: own, files: [{ name, text }] }; },
+    copy_sketch: ({ path }) => { const name = path.split('\\').pop(); return { folder: path, name, files: [{ name: `${name}.ino`, text: sketch().files[0].text }] }; },
+    adopt_sketch: () => ({ folder: 'C:\\Downloads\\servo', name: 'servo', files: [{ name: 'servo.ino', text: '' }] }),
+    open_example: ({ name }) => (name ? { folder: `C:\\Sketches\\${name}`, name, files: [{ name: `${name}.ino`, text: '// example\n' }] } : sketch()), share_module: () => null, open_sketch: ({ path }) => { if (path === b.openFrom) fail({ message: 'Arduino needs a folder.' }); return sketch(); },
     disconnect: () => { b.send = null; }, send: () => null, builds: () => [{ id: 1, time: 1, board: 'arduino:avr:uno@COM3' }],
     pick_board: ({ port, fqbn }) => { b.ports = b.ports.map((p) => (p.port === port ? { ...p, fqbn, name: 'ESP32' } : p)); },
     save_file: ({ name, text }) => { if (b.readOnly) fail({ message: `${name} was not saved: Access is denied.` }); b.disk[name] = text; },
@@ -123,10 +127,10 @@ function fake([panels, maps]) {
       if (b.broken) fail({ message: 'The sketch has errors.', output: 'motor.h:66: error', headers: b.headers ?? [], diagnostics: Array.isArray(b.broken) ? b.broken : [{ error: true, message: "expected ';' before '}' token <img src=x onerror=window.pwned=1>", file: 'C:\\Sketches\\radar\\motor.h', line: 65, column: 12 }] });
       return { sections: [{ name: 'text', size: 5214, max: 32256 }], warnings: [], reused: false };
     },
-    upload: async ({ onStep }) => { await steps(sender(onStep), ['Connecting', 'Comparing', 'Writing', 'Verifying']); return { board: 'ATmega328P', size: 5214, written: 256, repaired: 0, seconds: 1.4, baud: 57600, simulated: false }; },
+    upload: async ({ onStep }) => { if (b.uploadFails) fail(b.uploadFails); await steps(sender(onStep), ['Connecting', 'Comparing', 'Writing', 'Verifying']); return { board: 'ATmega328P', size: 5214, written: 256, repaired: 0, seconds: 1.4, baud: 57600, simulated: false }; },
     roll_back: async ({ onStep }) => { await steps(sender(onStep), ['Writing']); return { board: 'ATmega328P', size: 5000, written: 512, repaired: 0, seconds: 1, baud: 57600, simulated: false }; },
     install: async ({ onStep }) => { const on = sender(onStep); for (let i = 0; i <= 4; i++) { on({ label: 'Downloading arduino:avr', done: i * 1e7, total: 4e7 }); await wait(30); } b.installed = true; },
-    'plugin:event|listen': () => 1, 'plugin:window|close': () => null, 'plugin:dialog|save': () => 'C:\\out.txt',
+    'plugin:event|listen': () => 1, 'plugin:window|close': () => null, 'plugin:dialog|open': () => b.openFrom, 'plugin:dialog|save': () => b.saveTo ?? 'C:\\out.txt',
   };
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
@@ -211,6 +215,65 @@ await Promise.all([
     await page.keyboard.type(';');
     await page.locator('.errpill').waitFor({ state: 'detached' });
     await page.waitForFunction(() => window.bench.disk['motor.h']?.includes('delay(30);'));
+  }),
+  check('a second program gets its own sketch, by its name or after the build fails', async (page) => {
+    await bench(page);
+    await page.locator('.note', { hasText: 'These 2 files are one program' }).waitFor();
+    await shot(page, 'sketch-files');
+    const add = async (name) => {
+      await page.locator('#space .tab', { hasText: 'New file' }).click();
+      await page.keyboard.type(name);
+      await page.keyboard.press('Enter');
+    };
+    await add('blink.ino');
+    await shot(page, 'own-program');
+    await page.getByRole('button', { name: 'Its own sketch' }).click();
+    await page.locator('#sketch', { hasText: 'blink' }).waitFor();
+    assert.deepEqual((await calls(page, 'new_sketch')).map((c) => c.path), ['C:\\Sketches\\blink']);
+    assert.equal(await page.locator('.note').count(), 0);
+    await page.click('#run');
+    await says(page, 'Uploaded and verified');
+    assert.equal((await calls(page, 'upload')).at(-1).work.sketch, 'C:\\Sketches\\blink');
+
+    await page.click('#sketch');
+    await page.locator('#cmd').waitFor();
+    await shot(page, 'sketches');
+    await page.getByRole('option', { name: /^radar C:/ }).click();
+    await page.locator('#sketch', { hasText: 'radar' }).waitFor();
+    await add('sonar.ino');
+    await page.getByRole('button', { name: 'Part of radar' }).click();
+    await page.locator('#space .tab', { hasText: 'sonar.ino' }).waitFor();
+    await page.locator('#ed .view-lines').click();
+    await page.keyboard.type('void setup() {');
+    await page.waitForFunction(() => window.bench.disk['sonar.ino']?.includes('setup'));
+    await page.evaluate(() => { window.bench.broken = [{ error: true, message: "redefinition of 'void setup()'", file: 'C:\\Sketches\\radar\\sonar.ino', line: 1, column: 6 }]; });
+    await page.click('#run');
+    await says(page, 'radar.ino and sonar.ino each have their own setup()');
+    await page.locator('#status button', { hasText: 'Make sonar its own sketch' }).click();
+    await page.locator('#sketch', { hasText: 'sonar' }).waitFor();
+    await page.locator('.view-line', { hasText: 'void setup' }).waitFor();
+  }),
+  check('a sketch moves to another folder, and a failed upload shows what happened', async (page) => {
+    await bench(page);
+    await page.evaluate(() => { window.bench.saveTo = 'D:\\Work\\sweeper'; });
+    await page.click('#sketch');
+    await page.getByRole('option', { name: /^Copy radar to another folder/ }).click();
+    await says(page, 'You now work in D:\\Work\\sweeper.');
+    await page.locator('#space .tab', { hasText: 'sweeper.ino' }).waitFor();
+    await page.locator('.view-line', { hasText: 'void loop' }).click();
+    await page.keyboard.type(' // here');
+    await page.waitForFunction(() => window.bench.disk['sweeper.ino']?.includes('here'));
+    assert.equal((await calls(page, 'save_file')).at(-1).folder, 'D:\\Work\\sweeper');
+    // A downloaded file that lies in no folder of its name.
+    await page.evaluate(() => { window.bench.openFrom = 'C:\\Downloads\\servo.ino'; });
+    await page.click('#dock [aria-label="Open a sketch"]');
+    await answer(page, 'Make it');
+    await page.locator('#sketch', { hasText: 'servo' }).waitFor();
+    await page.evaluate(() => { window.bench.uploadFails = { message: 'The board stopped answering during the upload.', fix: 'Press reset.', output: 'Try 1: reset' }; });
+    await page.click('#run');
+    await says(page, 'The board stopped answering during the upload. Press reset.');
+    await page.locator('#status button', { hasText: 'Show details' }).click();
+    await page.locator('pre', { hasText: 'Try 1: reset' }).waitFor();
   }),
   check('the line at fault is red, its number too, and marks move along with the text', async (page) => {
     const file = 'C:\\Sketches\\radar\\motor.h';

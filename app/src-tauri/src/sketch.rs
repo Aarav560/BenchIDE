@@ -161,6 +161,66 @@ pub fn add_file(folder: &Path, name: &str) -> Result<(), String> {
     save(folder, name, "")
 }
 
+/// Gives a file of a sketch a folder next to that sketch, where it is a program of its own.
+pub fn split(folder: &Path, name: &str) -> Result<Sketch, String> {
+    let path = inside(folder, name)?;
+    let main = folder.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if path.extension().is_none_or(|e| e != "ino") || path.file_stem().is_some_and(|s| s == main) {
+        return Err(format!("{name} cannot be a sketch of its own."));
+    }
+    let parent = folder.parent().ok_or("This sketch is in no folder.")?;
+    let sketch = adopt(&path, parent)?;
+    fs::remove_file(&path).map_err(|e| {
+        format!(
+            "{} was made, but {name} is still here as well: {e}",
+            sketch.folder.display()
+        )
+    })?;
+    Ok(sketch)
+}
+
+/// Makes a sketch in `parent` from a single `.ino` file, which stays as it is.
+pub fn adopt(file: &Path, parent: &Path) -> Result<Sketch, String> {
+    let text = read(file)?;
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    create(parent, &stem.replace(' ', "_"), &text)
+}
+
+/// Copies a whole sketch to `to`, with everything in its folder. The main file gets the new name.
+pub fn copy_to(folder: &Path, to: &Path) -> Result<Sketch, String> {
+    let old = open(folder)?;
+    let (parent, name) = (to.parent(), to.file_name().and_then(|n| n.to_str()));
+    let (Some(parent), Some(name)) = (parent, name) else {
+        return Err("Choose a folder for the copy.".into());
+    };
+    if to.starts_with(folder) {
+        return Err("The copy cannot be inside the sketch itself.".into());
+    }
+    if inside(folder, &format!("{name}.ino"))?.exists() && name != old.name {
+        return Err(format!(
+            "The sketch already has a file called {name}.ino. Choose another name."
+        ));
+    }
+    create(parent, name, &old.files[0].text)?;
+    copy_rest(folder, to, &format!("{}.ino", old.name)).map_err(|e| format!("The copy is not complete: {e}"))?;
+    open(to)
+}
+
+fn copy_rest(from: &Path, to: &Path, except: &str) -> std::io::Result<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (kind, name) = (entry.file_type()?, entry.file_name());
+        // A link could lead anywhere, also back to this folder.
+        if kind.is_dir() {
+            fs::create_dir_all(to.join(&name))?;
+            copy_rest(&entry.path(), &to.join(&name), "")?;
+        } else if kind.is_file() && name != except {
+            fs::copy(entry.path(), to.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
 fn inside(folder: &Path, name: &str) -> Result<PathBuf, String> {
     let relative = Path::new(name);
     let plain = relative.components().all(|c| matches!(c, Component::Normal(_)));
@@ -205,6 +265,57 @@ mod tests {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn a_file_becomes_its_own_sketch() {
+        let root = temporary("split");
+        let radar = create(&root, "radar", "main").unwrap().folder;
+        for (name, text) in [("blink.ino", "blink"), ("a.h", "h"), ("taken.ino", "mine")] {
+            save(&radar, name, text).unwrap();
+        }
+        let blink = split(&radar, "blink.ino").unwrap();
+        assert_eq!(blink.folder, root.join("blink"));
+        assert_eq!(blink.files[0].text, "blink");
+        assert!(!radar.join("blink.ino").exists());
+        assert!(split(&radar, "radar.ino").is_err());
+        assert!(split(&radar, "a.h").is_err());
+        // Nothing is lost when the name is taken.
+        create(&root, "taken", "other").unwrap();
+        assert!(split(&radar, "taken.ino").unwrap_err().contains("already"));
+        assert!(radar.join("taken.ino").is_file());
+        assert_eq!(open(&root.join("taken")).unwrap().files[0].text, "other");
+        // A file that lies somewhere alone, as it is often downloaded.
+        fs::write(root.join("my servo.ino"), "servo").unwrap();
+        let servo = adopt(&root.join("my servo.ino"), &root).unwrap();
+        assert_eq!(
+            (servo.name.as_str(), servo.files[0].text.as_str()),
+            ("my_servo", "servo")
+        );
+        assert!(root.join("my servo.ino").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_sketch_is_copied_with_everything_in_it() {
+        let root = temporary("whole");
+        let radar = create(&root, "radar", "main").unwrap().folder;
+        save(&radar, "src/b.cpp", "b").unwrap();
+        fs::create_dir(radar.join("data")).unwrap();
+        fs::write(radar.join("data/page.html"), "page").unwrap();
+        let other = root.join("elsewhere");
+        fs::create_dir(&other).unwrap();
+        let copy = copy_to(&radar, &other.join("sonar")).unwrap();
+        assert_eq!(
+            copy.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["sonar.ino", "src/b.cpp"]
+        );
+        assert!(!other.join("sonar/radar.ino").exists());
+        assert_eq!(fs::read(other.join("sonar/data/page.html")).unwrap(), b"page");
+        assert_eq!(open(&radar).unwrap().files.len(), 2);
+        assert!(copy_to(&radar, &other.join("sonar")).unwrap_err().contains("already"));
+        assert!(copy_to(&radar, &radar.join("inner")).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

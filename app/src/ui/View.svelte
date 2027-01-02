@@ -22,7 +22,7 @@
   {:else if kind === 'memory'}<Memory {controls} />
   {:else if panel}{#key panel.id}<Frame {panel} {wire} {controls} />{/key}
   {:else if kind === 'output'}
-    <div class="head"><span class="title">Compiler output</span>{@render controls()}</div>
+    <div class="head"><span class="title">Output</span>{@render controls()}</div>
     <pre class="scroll">{app.output || 'The last build had nothing to say.'}</pre>
   {:else}
     <div class="head"><span class="title">{app.title(view)}</span>{@render controls()}</div>

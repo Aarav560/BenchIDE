@@ -734,23 +734,33 @@ impl Bench {
         let key = format!("{fqbn}@{port}");
         let history = self.history(&work.sketch);
         let baud = work.speed.unwrap_or_else(|| baud(&main_source(work)));
-        let fastest = self.store.get().speeds.get(&port).copied().unwrap_or(BAUD_RATES[0]);
+        let settings = self.store.get();
+        // The board may hold another sketch than this one.
+        let held = self.history(settings.holds.get(&key).unwrap_or(&work.sketch));
+        let fastest = settings.speeds.get(&port).copied().unwrap_or(BAUD_RATES[0]);
         // Uploading blocks, so it gets a thread where that is allowed.
         let (report, seconds) = tokio::task::spawn_blocking(move || -> Result<(Report, f32), Problem> {
             let began = std::time::Instant::now();
             // An unreadable history only costs time: the uploader reads the board back in any case.
-            let previous = history
+            let previous = held
                 .latest(&key)
                 .ok()
                 .flatten()
-                .and_then(|b| stored(&history, &b).ok())
+                .and_then(|b| stored(&held, &b).ok())
                 .unwrap_or_default();
             let uploader = image.uploader(&fqbn, previous, fastest)?;
-            let report = uploader.upload(&session, &mut |p| {
+            let result = uploader.upload(&session, &mut |p| {
                 on_step(Step {
                     phase: phase(p.phase),
                     part: p.done as f32 / p.total.max(1) as f32,
                 });
+            });
+            let report = result.map_err(|e| {
+                let mut problem = Problem::from(e);
+                if problem.output.is_empty() {
+                    problem.output = uploader.log();
+                }
+                problem
             })?;
             let seconds = began.elapsed().as_secs_f32();
             if let Image::Files(files) = &image {
@@ -782,9 +792,13 @@ impl Bench {
             }
             None => drop(fs::remove_file(&running)),
         }
-        if let Some(speed) = report.baud {
-            let _ = self.store.change(|s| _ = s.speeds.insert(port, speed));
-        }
+        let holds = format!("{}@{port}", work.fqbn);
+        let _ = self.store.change(|s| {
+            s.holds.insert(holds, work.sketch.clone());
+            if let Some(speed) = report.baud {
+                s.speeds.insert(port, speed);
+            }
+        });
         let Report {
             board,
             size,

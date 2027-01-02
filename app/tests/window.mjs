@@ -242,7 +242,7 @@ try {
     await keys('k', CTRL);
     await until(() => has('#cmd input'), 'the bar');
     await keys('go to radar' + ENTER);
-    await until(() => $text('#space h2').then((t) => t === 'radar'), 'the first sketch again');
+    await until(() => $text('#sketch').then((t) => t.trim() === 'radar'), 'the first sketch again');
   });
 
   await check('a colour set changes the real window', async () => {

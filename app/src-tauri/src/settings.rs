@@ -13,6 +13,8 @@ pub struct Settings {
     pub boards: HashMap<String, String>,
     /// The fastest reliable upload speed found for each port.
     pub speeds: HashMap<String, u32>,
+    /// The folder of the sketch that was last uploaded to each board and port.
+    pub holds: HashMap<String, PathBuf>,
     /// How much the compiler warns about: `none`, `default`, `more` or `all`.
     pub warnings: String,
     /// Extra board lists, added for this app only.

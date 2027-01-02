@@ -173,6 +173,24 @@ fn add_file(folder: PathBuf, name: String) -> Result<Sketch> {
     Ok(sketch::open(&folder)?)
 }
 
+/// Takes an `.ino` file out of a sketch and makes it a sketch of its own, next to the old one.
+#[tauri::command(async)]
+fn split_sketch(folder: PathBuf, name: String) -> Result<Sketch> {
+    Ok(sketch::split(&folder, &name)?)
+}
+
+/// Makes a sketch from an `.ino` file that is in no folder of its name.
+#[tauri::command(async)]
+fn adopt_sketch(path: PathBuf) -> Result<Sketch> {
+    let parent = path.parent().ok_or_else(|| "That is not a sketch.".to_string())?;
+    Ok(sketch::adopt(&path, parent)?)
+}
+
+#[tauri::command(async)]
+fn copy_sketch(folder: PathBuf, path: PathBuf) -> Result<Sketch> {
+    Ok(sketch::copy_to(&folder, &path)?)
+}
+
 /// Every board of the installed packages.
 #[tauri::command]
 async fn all_boards(bench: App<'_>) -> Result<Vec<(String, String)>> {
@@ -554,6 +572,9 @@ pub fn run() {
             roll_back,
             set_warnings,
             add_file,
+            split_sketch,
+            adopt_sketch,
+            copy_sketch,
             all_boards,
             board_details,
             libraries,

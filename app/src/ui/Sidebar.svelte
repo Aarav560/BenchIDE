@@ -107,7 +107,8 @@
 
   {#key app.at}
     <div id="space">
-      <h2>{space?.sketch.name ?? ''}</h2>
+      <h2><button id="sketch" title="{space?.sketch.folder}
+Change the sketch or its folder" onclick={() => (app.bar = app.bar === 'sketches' ? null : 'sketches')}><Icon name="folder" /><span>{space?.sketch.name ?? ''}</span><Icon name="down" /></button></h2>
       {#each space?.sketch.files ?? [] as file (file.name)}
         <button class={["tab", { on: !app.page && !app.outside && space?.file === file.name }]} onclick={() => app.pickFile(file.name)}><Icon name="file" /><span>{file.name}</span>{#if app.marks.some((m) => m.error && m.file === file.name)}<i class="bad" title="Has an error"></i>{/if}</button>
       {/each}
@@ -115,6 +116,8 @@
         <!-- svelte-ignore a11y_autofocus -->
         <form onsubmit={create}><input bind:value={name} autofocus placeholder="motor.h" aria-label="Name of the new file" autocomplete="off" spellcheck="false" onblur={() => (naming = false)} onkeydown={(e) => { if (e.key === 'Escape') naming = false; }} /></form>
       {:else}<button class="tab" onclick={() => (naming = true)}><Icon name="plus" /><span>New file</span></button>{/if}
+      <button class="tab" onclick={() => app.newSketch()}><Icon name="folder" /><span>New sketch</span></button>
+      {#if app.parts.length > 1}<p class="note">These {app.parts.length} files are one program. Run uploads them together.</p>{/if}
       {#if shown.length}<hr />{/if}
       {#each shown as v (v)}
         <div class="tab on"><Icon name={icon(v)} /><span>{app.title(v)}</span><button class="ic" aria-label="Close {app.title(v)}" onclick={() => app.close(v)}><Icon name="close" /></button></div>
@@ -166,7 +169,11 @@
   #tiles [aria-pressed='true'] { color: var(--ink); background: rgb(var(--a) / .13); box-shadow: inset 0 0 0 1px rgb(var(--a) / .18); }
   #space { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden auto; scrollbar-width: none; animation: arrive .38s var(--ease); }
   @keyframes arrive { from { transform: translateX(28px); opacity: 0; } }
-  h2 { font-size: 13px; font-weight: 500; color: var(--soft); padding: 8px 8px 6px; }
+  h2 { flex: none; font: inherit; }
+  #sketch { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 9px; border-radius: 10px; text-align: left; color: var(--ink); font-weight: 500; transition: background .15s; }
+  #sketch:hover { background: var(--lift); }
+  #sketch span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .note { flex: none; padding: 6px 9px; color: var(--soft); font-size: 12.5px; line-height: 17px; }
   .tab { display: flex; flex: none; align-items: center; gap: 10px; height: 36px; width: 100%; padding: 0 6px 0 9px; border-radius: 10px; text-align: left; color: var(--soft); transition: background .15s, color .15s; }
   .tab:hover { background: var(--lift); }
   .tab.on { background: var(--lifted); color: var(--ink); box-shadow: 0 1px 3px #0004; }

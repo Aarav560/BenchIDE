@@ -14,7 +14,7 @@ import { Wire, type Action } from './wire.svelte';
 
 /** A built-in view, or `ext:` and a panel's id. `@` and a port at the end ties it to another board than the sketch's. */
 export type View = string;
-export const VIEWS: Record<string, string> = { radar: 'Radar', plot: 'Plot', serial: 'Serial', pins: 'Pins', memory: 'Memory', output: 'Compiler output' };
+export const VIEWS: Record<string, string> = { radar: 'Radar', plot: 'Plot', serial: 'Serial', pins: 'Pins', memory: 'Memory', output: 'Output' };
 const TOGETHER = 4;
 const AUTOSAVE = 600;
 const BACKGROUND_BUILD = 1200;
@@ -56,7 +56,7 @@ export const PREFERENCES: Preferences = {
   custom: {}, codeFont: '', uiFont: '', spacing: 1.56, bold: true, ligatures: false,
   wrap: false, numbers: true, minimap: false, folding: true, brackets: false,
 };
-export type Bar = 'commands' | 'boards' | 'kinds' | 'builds' | 'panels';
+export type Bar = 'commands' | 'boards' | 'kinds' | 'builds' | 'panels' | 'sketches';
 export type Shelf = 'libraries' | 'boards' | 'examples' | 'panels';
 export type Mode = 'run' | 'verify' | 'upload';
 export interface Question { title: string; text: string; detail?: string; choices: string[]; done: (choice: string | null) => void }
@@ -772,7 +772,59 @@ class App {
 
   async openSketch() {
     const path = await open({ title: 'Open a sketch', filters: [{ name: 'Arduino sketch', extensions: ['ino'] }] });
-    if (path) await backend.openSketch(path).then((s) => this.add(s)).catch((e) => this.fail(e));
+    if (!path) return;
+    try {
+      this.add(await backend.openSketch(path));
+    } catch (e) {
+      const file = path.split(/[\\/]/).pop()!;
+      const folder = path.split(/[\\/]/).at(-2);
+      if (!/\.ino$/i.test(file) || folder === file.slice(0, -4)) return this.fail(e);
+      const yes = await this.ask({
+        title: `Make a folder for ${file}?`, text: 'Every sketch needs a folder of the same name. BenchIDE can make one beside this file and put a copy in it. Your file stays as it is.', choices: ['Make it', 'Cancel'],
+      });
+      if (yes === 'Make it') await backend.adoptSketch(path).then((s) => this.add(s)).catch((e) => this.fail(e));
+    }
+  }
+
+  /** Makes a file of this sketch a program of its own, in a folder beside this one. */
+  async splitFile(name: string) {
+    const s = this.space;
+    if (!s || this.phase) return;
+    try {
+      if (!(await this.saveAll())) return;
+      const own = await backend.splitSketch(s.sketch.folder, name);
+      s.sketch.files = s.sketch.files.filter((f) => f.name !== name);
+      if (s.file === name) s.file = s.sketch.files[0]!.name;
+      this.add(own);
+      this.say(`${own.name} is now its own sketch. Run uploads only the sketch you are in.`);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  /** The copy takes the place of this sketch in the sidebar. The old folder stays. */
+  async copyElsewhere() {
+    const s = this.space;
+    if (!s || this.phase) return;
+    const path = await save({ title: 'Copy this sketch to', defaultPath: s.sketch.name });
+    if (!path) return;
+    try {
+      if (!(await this.saveAll())) return;
+      const old = s.sketch.folder;
+      const copy = await backend.copySketch(old, path);
+      s.file = copy.files[0]!.name;
+      s.sketch = copy;
+      this.marks = [];
+      this.remember();
+      this.say(`You now work in ${copy.folder}. The sketch in ${old} stays as it was.`);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  /** Files that are compiled into the program, in the order of the sidebar. */
+  get parts(): string[] {
+    return this.space?.sketch.files.map((f) => f.name).filter((n) => !/\.(md|txt)$/i.test(n)) ?? [];
   }
 
   async newSketch() {
@@ -789,6 +841,17 @@ class App {
     const s = this.space;
     if (!s || !name) return;
     try {
+      if (/\.ino$/i.test(name)) {
+        const own = name.slice(0, -4);
+        const answer = await this.ask({
+          title: `Is ${own} a program of its own?`, text: `All files in a sketch become one program and are uploaded together. Choose “Its own sketch” for a separate program with its own setup() and loop(). Choose “Part of ${s.sketch.name}” to spread one program over several files.`, choices: ['Its own sketch', `Part of ${s.sketch.name}`],
+        });
+        if (!answer) return;
+        if (answer === 'Its own sketch') {
+          const cut = Math.max(s.sketch.folder.lastIndexOf('/'), s.sketch.folder.lastIndexOf('\\'));
+          return this.add(await backend.newSketch(s.sketch.folder.slice(0, cut + 1) + own));
+        }
+      }
       if (!(await this.saveAll())) return;
       const sketch = await backend.addFile(s.sketch.folder, name);
       s.sketch.files = sketch.files;
@@ -800,7 +863,7 @@ class App {
 
   /** Takes a sketch out of the sidebar. Its files stay where they are. */
   async forget() {
-    if (this.spaces.length < 2 || this.phase) return this.say('This is the only open sketch.');
+    if (this.spaces.length < 2 || this.phase) return this.say('This is the only open sketch. Open or make another one first.');
     await this.saveAll();
     const [gone] = this.spaces.splice(this.at, 1);
     if (gone?.port) this.releaseUnused(gone.port);
@@ -1079,7 +1142,9 @@ class App {
       if (mode === 'run') await this.reveal(s);
       return true;
     } catch (e) {
-      this.fail(e, { label: 'Try again', run: () => void this.run(mode) });
+      const { output } = problem(e);
+      if (output) this.output = output;
+      this.fail(e, output ? { label: 'Show details', run: () => this.show('output') } : { label: 'Try again', run: () => void this.run(mode) });
       return false;
     } finally {
       this.phase = null;
@@ -1108,12 +1173,19 @@ class App {
   private refuse(s: Space, p: Problem, mode: Mode) {
     this.mark(s, p, mode);
     const not = mode === 'verify' ? 'Did not compile.' : 'Not uploaded.';
-    const output = p.output ? { label: 'Compiler output', run: () => this.show('output') } : null;
+    const output = p.output ? { label: 'Show output', run: () => this.show('output') } : null;
     const first = this.marks.find((m) => m.error);
     const mine = first && s.sketch.files.some((f) => f.name === first.file);
     if (mine) s.file = first.file;
     // Also when a library needs another one that is not there.
     if (p.headers.length) return this.say(`${not} ${listed(p.headers)} ${p.headers.length > 1 ? 'were' : 'was'} not found.`, { label: p.headers.length > 1 ? 'Find the libraries' : 'Find the library', run: () => (this.page = 'missing') });
+    // Two programs in one folder: both have a setup() and a loop().
+    const twice = this.marks.find((m) => m.error && /redefinition of .void (setup|loop)\(/.test(m.message));
+    const guest = twice && s.sketch.files.slice(1).find((f) => /\.ino$/i.test(f.name) && /\bvoid\s+(setup|loop)\s*\(/.test(f.text));
+    if (guest) {
+      s.file = guest.name;
+      return this.say(`${not} ${s.sketch.files[0]!.name} and ${guest.name} each have their own setup() or loop(), but all files of a sketch become one program.`, { label: `Make ${guest.name.slice(0, -4)} its own sketch`, run: () => void this.splitFile(guest.name) });
+    }
     if (mine) {
       const where = first.file === s.sketch.files[0]!.name ? '' : ` of ${first.file}`;
       const others = this.marks.filter((m) => m.error).length - 1;
