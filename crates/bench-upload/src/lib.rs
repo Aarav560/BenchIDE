@@ -59,6 +59,11 @@ pub struct Report {
 /// One way to put a program on a board.
 pub trait Uploader {
     fn upload(&self, port: &Session, on_progress: OnProgress) -> Result<Report, UploadError>;
+
+    /// What happened step by step, for looking into a failure.
+    fn log(&self) -> String {
+        String::new()
+    }
 }
 
 /// Why an upload failed. The text says what happened; [`UploadError::fix`] says what to try.
@@ -68,8 +73,11 @@ pub enum UploadError {
     Port(#[from] PortError),
     #[error("The board did not answer.")]
     NoAnswer,
-    #[error("The connection broke off during the upload.")]
+    #[error("The board stopped answering during the upload.")]
     LostContact,
+    /// The computer could not use the port. Only this points to the cable.
+    #[error("The port stopped working during the upload: {0}.")]
+    PortLost(std::io::Error),
     #[error("This is not an ATmega328P: its signature is {0:02X} {1:02X} {2:02X}. Nothing was written.")]
     WrongChip(u8, u8, u8),
     #[error("The program needs {needed} bytes, but this board has room for {available}. Nothing was written.")]
@@ -112,7 +120,10 @@ impl UploadError {
                 "Check that the right board and port are selected, and unplug anything on pins 0 and 1. On an ESP32, hold the BOOT button while connecting."
             }
             UploadError::LostContact => {
-                "Try another USB cable or port, then upload again. The bootloader is untouched, so the board can be uploaded to again."
+                "Press the board's reset button and upload again. If that does not help, unplug anything on pins 0 and 1, and check that the right board is selected. Nothing is broken: the bootloader is untouched."
+            }
+            UploadError::PortLost(_) => {
+                "Unplug the board, plug it in again, and upload once more. If it happens again, try another USB cable. The bootloader is untouched."
             }
             UploadError::WrongChip(..) | UploadError::ChipMismatch { .. } => {
                 "Select the board that is really connected, then run again."

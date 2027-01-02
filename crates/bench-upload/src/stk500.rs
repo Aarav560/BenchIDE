@@ -22,14 +22,22 @@ const READ_SIGNATURE: u8 = 0x75;
 const FLASH: u8 = b'F';
 
 pub const PAGE: usize = 128;
+/// More would not help: the bootloader starts the sketch a second after its blinking.
+const GREETINGS: usize = 3;
+
+/// Late answers, held back by the USB chip, arrive within this time.
+const SETTLE: Duration = Duration::from_millis(25);
 
 /// Waiting times. The defaults suit a real board; tests shorten them.
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
     /// DTR stays off this long, so the reset capacitor can discharge.
     pub reset_off: Duration,
-    /// Time for the bootloader to start after reset. It gives up after one second.
+    /// From the reset to the first greeting. The chip itself needs 65 ms before it hears anything.
     pub boot: Duration,
+    /// How long to wait for the answer to one greeting. The Uno's bootloader first blinks for 375 ms and does not
+    /// read meanwhile, and the chip keeps only two bytes, which is one greeting. A second one sent too early loses
+    /// bytes, and then the bootloader reads half a command and gives up.
     pub sync: Duration,
     pub reply: Duration,
 }
@@ -38,8 +46,8 @@ impl Default for Timing {
     fn default() -> Self {
         Timing {
             reset_off: Duration::from_millis(100),
-            boot: Duration::from_millis(50),
-            sync: Duration::from_millis(100),
+            boot: Duration::from_millis(100),
+            sync: Duration::from_millis(450),
             reply: Duration::from_millis(500),
         }
     }
@@ -53,15 +61,14 @@ pub struct Bootloader<'a> {
 impl<'a> Bootloader<'a> {
     /// Resets the board into its bootloader and waits until it answers.
     pub fn enter(link: &'a mut dyn Link, timing: Timing) -> Result<Self, UploadError> {
-        let gone = |_| UploadError::LostContact;
-        link.set_control(false, false).map_err(gone)?;
+        link.set_control(false, false).map_err(UploadError::PortLost)?;
         std::thread::sleep(timing.reset_off);
-        link.set_control(true, true).map_err(gone)?;
+        link.set_control(true, true).map_err(UploadError::PortLost)?;
         std::thread::sleep(timing.boot);
         // The old sketch may have been printing right up to the reset.
-        link.clear_input().map_err(gone)?;
+        link.clear_input().map_err(UploadError::PortLost)?;
         let mut boot = Bootloader { link, timing };
-        for _ in 0..8 {
+        for _ in 0..GREETINGS {
             boot.send(&[GET_SYNC, END])?;
             if boot.answers()? {
                 return Ok(boot);
@@ -77,12 +84,12 @@ impl<'a> Bootloader<'a> {
         let mut last = 0;
         let mut byte = [0u8];
         while Instant::now() < deadline {
-            if self.link.read(&mut byte).map_err(|_| UploadError::LostContact)? == 0 {
+            if self.link.read(&mut byte).map_err(UploadError::PortLost)? == 0 {
                 continue;
             }
             if last == IN_SYNC && byte[0] == OK {
-                std::thread::sleep(self.timing.sync / 4);
-                self.link.clear_input().map_err(|_| UploadError::LostContact)?;
+                std::thread::sleep(SETTLE.min(self.timing.sync / 4));
+                self.link.clear_input().map_err(UploadError::PortLost)?;
                 return Ok(true);
             }
             last = byte[0];
@@ -140,7 +147,7 @@ impl<'a> Bootloader<'a> {
     }
 
     fn send(&mut self, message: &[u8]) -> Result<(), UploadError> {
-        self.link.write_all(message).map_err(|_| UploadError::LostContact)
+        self.link.write_all(message).map_err(UploadError::PortLost)
     }
 
     fn receive(&mut self, buffer: &mut [u8]) -> Result<(), UploadError> {
@@ -154,7 +161,7 @@ impl<'a> Bootloader<'a> {
                     got += n;
                     deadline = Instant::now() + self.timing.reply;
                 }
-                Err(_) => return Err(UploadError::LostContact),
+                Err(error) => return Err(UploadError::PortLost(error)),
             }
         }
         Ok(())

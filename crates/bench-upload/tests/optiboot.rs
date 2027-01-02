@@ -376,7 +376,7 @@ fn pulling_the_cable_out_is_an_error_not_a_hang() {
     bench.set(|b| b.unplug_after_writes = Some(3));
     assert!(matches!(
         bench.upload(&image(5000, 1), None),
-        Err(UploadError::LostContact)
+        Err(UploadError::PortLost(_))
     ));
 }
 

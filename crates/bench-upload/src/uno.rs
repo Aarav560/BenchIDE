@@ -1,3 +1,6 @@
+use std::fmt::Write;
+use std::sync::{Arc, Mutex, PoisonError};
+
 use bench_ports::{Link, Session};
 
 use crate::stk500::{Bootloader, PAGE, Timing};
@@ -20,6 +23,7 @@ pub struct UnoUploader {
     image: Vec<u8>,
     previous: Option<Vec<u8>>,
     timing: Timing,
+    log: Arc<Mutex<String>>,
 }
 
 impl UnoUploader {
@@ -38,12 +42,17 @@ impl UnoUploader {
             image,
             previous,
             timing: Timing::default(),
+            log: Arc::default(),
         })
     }
 
     pub fn with_timing(mut self, timing: Timing) -> Self {
         self.timing = timing;
         self
+    }
+
+    fn note(&self, text: std::fmt::Arguments) {
+        let _ = writeln!(self.log.lock().unwrap_or_else(PoisonError::into_inner), "{text}");
     }
 
     fn page(&self, page: usize) -> [u8; PAGE] {
@@ -71,12 +80,18 @@ impl UnoUploader {
     fn attempt(
         &self,
         link: &mut dyn Link,
+        timing: Timing,
         todo: &mut Vec<usize>,
         report: &mut Report,
         on_progress: OnProgress,
     ) -> Result<(), UploadError> {
-        let mut boot = Bootloader::enter(link, self.timing)?;
+        let mut boot = Bootloader::enter(link, timing)?;
+        self.note(format_args!("  The bootloader answers."));
         let [a, b, c] = boot.signature()?;
+        self.note(format_args!(
+            "  Signature {a:02X} {b:02X} {c:02X}. Pages to write: {}.",
+            todo.len()
+        ));
         if [a, b, c] != SIGNATURE {
             boot.leave();
             return Err(UploadError::WrongChip(a, b, c));
@@ -140,7 +155,7 @@ impl Uploader for UnoUploader {
     fn upload(&self, port: &Session, on_progress: OnProgress) -> Result<Report, UploadError> {
         let mut port = port.borrow()?;
         let link = port.link()?;
-        link.set_baud(BAUD).map_err(|_| UploadError::LostContact)?;
+        link.set_baud(BAUD).map_err(UploadError::PortLost)?;
         let mut report = Report {
             board: "Arduino Uno".into(),
             size: self.image.len(),
@@ -159,9 +174,24 @@ impl Uploader for UnoUploader {
                 done: attempt - 1,
                 total: ATTEMPTS,
             });
-            match self.attempt(link, &mut todo, &mut report, on_progress) {
+            // The same moment again could miss the bootloader again, so each try greets it a little later.
+            let timing = Timing {
+                boot: self.timing.boot * (2 * attempt as u32 - 1),
+                ..self.timing
+            };
+            self.note(format_args!(
+                "Try {attempt}: reset, then a greeting after {} ms at {BAUD} baud.",
+                timing.boot.as_millis()
+            ));
+            let result = self.attempt(link, timing, &mut todo, &mut report, on_progress);
+            if let Err(error) = &result {
+                self.note(format_args!("  {error} Pages still to write: {}.", todo.len()));
+            }
+            match result {
                 Ok(()) => return Ok(report),
-                Err(UploadError::NoAnswer | UploadError::LostContact) if attempt < ATTEMPTS => {
+                Err(UploadError::NoAnswer | UploadError::LostContact | UploadError::PortLost(_))
+                    if attempt < ATTEMPTS =>
+                {
                     report.reconnects += 1;
                     // `attempt` keeps the unfinished pages in write order, newest last.
                     todo.sort_unstable();
@@ -170,5 +200,9 @@ impl Uploader for UnoUploader {
             }
         }
         unreachable!("the loop returns on its last attempt")
+    }
+
+    fn log(&self) -> String {
+        self.log.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 }

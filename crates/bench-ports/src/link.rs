@@ -13,6 +13,10 @@ pub type NativePort = serialport::COMPort;
 /// How long one read may block. Short, so the port thread also notices writes and borrow requests.
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_millis(10);
 
+/// How long one write may take. A page of an Uno takes 11.5 ms on the wire, so the time limit for reads would make
+/// Windows cut it short, and not every driver then says correctly how much was sent.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// An open serial connection, real or simulated.
 pub trait Link: Send {
     /// Waits briefly for data. `Ok(0)` means none arrived in time; an error means the port is gone.
@@ -57,6 +61,19 @@ pub fn link_from_native(mut port: NativePort, baud: u32) -> io::Result<Box<dyn L
     Ok(Box::new(SystemLink { port, baud }))
 }
 
+/// A port that takes nothing for the whole time limit has failed.
+fn write_all(port: &mut NativePort, mut rest: &[u8]) -> io::Result<()> {
+    while !rest.is_empty() {
+        match io::Write::write(port, rest) {
+            Ok(0) => return Err(io::ErrorKind::TimedOut.into()),
+            Ok(n) => rest = &rest[n..],
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 struct SystemLink {
     port: NativePort,
     baud: u32,
@@ -73,25 +90,12 @@ impl Link for SystemLink {
     }
 
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-        // Each write waits at most the port's timeout, so a big message needs several.
-        let mut rest = bytes;
-        let mut stalls = 0;
-        while !rest.is_empty() {
-            match io::Write::write(&mut self.port, rest) {
-                Ok(n) if n > 0 => {
-                    rest = &rest[n..];
-                    stalls = 0;
-                }
-                Ok(_) => stalls += 1,
-                Err(e) if e.kind() == io::ErrorKind::TimedOut => stalls += 1,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
-            if stalls > 100 {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-        }
-        Ok(())
+        use serialport::SerialPort;
+        // The port has one time limit for both directions.
+        self.port.set_timeout(WRITE_TIMEOUT)?;
+        let result = write_all(&mut self.port, bytes);
+        self.port.set_timeout(READ_TIMEOUT)?;
+        result
     }
 
     fn baud(&self) -> u32 {

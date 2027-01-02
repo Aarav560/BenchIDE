@@ -242,3 +242,17 @@ fn a_port_can_be_opened_again_right_after_it_was_closed() {
         assert_eq!(session.baud(), baud);
     }
 }
+
+#[test]
+fn the_port_is_free_as_soon_as_an_upload_ends() {
+    let board = SimBoard::new(recording(&[]));
+    let (ports, _) = setup(&board);
+    let session = ports.open("COM3", 9600).unwrap();
+    for baud in [115_200, 9600, 57_600].repeat(30) {
+        let mut port = session.borrow().unwrap();
+        port.link().unwrap().set_baud(1200).unwrap();
+        drop(port);
+        session.set_baud(baud).unwrap();
+        assert_eq!(session.baud(), baud);
+    }
+}

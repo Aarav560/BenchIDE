@@ -39,8 +39,9 @@ impl PortError {
         use std::io::ErrorKind as Io;
         match error.kind() {
             ErrorKind::NoDevice | ErrorKind::Io(Io::NotFound) => {
-                // Windows reports a port held by someone else as "no device" plus "Access is denied".
-                if error.to_string().to_lowercase().contains("denied") {
+                // Windows reports a port held by someone else as "no device" too. Its text says more, but in the
+                // language of the computer, so what counts is whether the port is still there.
+                if link::list_ports().is_ok_and(|all| all.iter().any(|p| p.name == port)) {
                     PortError::Busy(port.into())
                 } else {
                     PortError::NotFound(port.into())

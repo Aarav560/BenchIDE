@@ -243,6 +243,9 @@ impl Borrowed {
 
 impl Drop for Borrowed {
     fn drop(&mut self) {
+        // From here on the port is free: what others ask now waits until the thread has it back. Were it free only
+        // then, a second upload or a new speed right after the first would be refused for a moment.
+        lock(&self._session.shared.state).borrowed = false;
         // If the thread is gone there is nobody to give the port to, and dropping it closes it.
         let _ = self.give_back.send(self.link.take());
     }
@@ -263,7 +266,12 @@ impl Worker {
                 match inbox.try_recv() {
                     Ok(Command::Write(bytes, reply)) => drop(reply.send(link.write_all(&bytes))),
                     Ok(Command::SetBaud(baud, reply)) => {
-                        let result = link.set_baud(baud);
+                        // Setting the speed on Windows also drops DTR, which silences boards with native USB.
+                        let result = if link.baud() == baud {
+                            Ok(())
+                        } else {
+                            link.set_baud(baud)
+                        };
                         if result.is_ok() {
                             self.baud = baud;
                             if let Some(shared) = self.shared.upgrade() {
@@ -311,9 +319,6 @@ impl Worker {
             Some(link) => link,
             None => self.reopen()?,
         };
-        if let Some(shared) = self.shared.upgrade() {
-            lock(&shared.state).borrowed = false;
-        }
         self.broadcast(&Event::Resumed);
         Ok(link)
     }

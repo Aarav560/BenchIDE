@@ -17,6 +17,10 @@ BenchIDE starts this as a separate program. It is an unchanged copy from Arduino
 `espflash` 4.7.0, which writes to ESP32 boards, carries one fix of ours. The changed copy and what differs are in
 [`vendor/`](https://github.com/Aarav560/BenchIDE/tree/HEAD/vendor).
 
+## For tests only
+
+`crates/bench-upload/tests/uno/optiboot_atmega328.hex` is the Uno's bootloader, unchanged from [Arduino's AVR package](https://github.com/arduino/ArduinoCore-avr/tree/master/bootloaders/optiboot), where its source is. Its licence is the GPL, version 2 or later. It runs in our tests and is not in the app.
+
 ## What is not included
 
 Compilers and upload tools are not part of the installer. They come with each board's package, which the app downloads
