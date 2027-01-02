@@ -1,6 +1,6 @@
 # Test hardware
 
-Nothing here has been confirmed on a real board yet.
+One upload to a real Arduino worked and later ones failed, by the owner's report; see [STATUS.md](STATUS.md). Nothing else here has been confirmed on a real board yet.
 
 | Board | Chip | How it was identified | USB ID | Port | Date |
 |---|---|---|---|---|---|
@@ -19,7 +19,8 @@ Uploading replaces the program on the board. It never changes fuses or the bootl
 4. The button should go through its steps, ending with **Verifying**. The status should say **Uploaded and verified**, with a time and how much was written.
 5. With a servo on pin 12 and an HC-SR04 on pins 10 and 11, the app should offer the radar. Without them, Serial should still show lines such as `15,0.16,0.`
 6. Change one number, press **Run** again and note both times.
-7. Unplug the cable. The status should say so, and serial should return after you plug it back in.
+7. Press **Run** five times in a row, changing a number in between, with Serial open. Each should end with **Uploaded and verified**. If one does not, press **Show details** and send the text.
+8. Unplug the cable. The status should say so, and serial should return after you plug it back in.
 
 ### ESP32
 
@@ -55,4 +56,4 @@ Both boards need their support installed first, which **Run** in the app does.
 
 Send the tables it prints. They go into [BENCHMARKS.md](BENCHMARKS.md) as they are, also where we lose.
 
-If anything differs, send the status text and, if there is one, the **Compiler output**.
+If anything differs, send the status text and, if there is one, the **Output**.

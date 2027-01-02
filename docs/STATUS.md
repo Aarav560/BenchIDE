@@ -22,7 +22,13 @@ npx tauri dev
 
 ## Tried on Windows
 
-An earlier build, by the owner: the window and the simulated board work. Everything added since then has only run on Linux and in Chromium.
+An earlier build, by the owner: the window and the simulated board work. Everything added since then has only run on Linux and in Chromium, apart from what follows.
+
+## First report from a real Arduino
+
+The owner uploaded with version 0.6.0 or earlier: the first upload worked, and every later one failed with a message that blamed the cable, also with another cable and port.
+
+The message and its persistence match a fault in the uploader, described in decision 63. Against the Uno's real bootloader program in our emulator, the old timing failed in all 168 uploads and the new one worked at the first try in all 336, over slow and fast USB, slow and fast starts, with and without blinking, and with a sketch that prints all the time. **Not explained:** why the first upload worked, since in the emulator it fails too. **Not confirmed:** the cure on the real board. If it still fails, **Show details** beside the message says at which step.
 
 ## Missing libraries
 
@@ -86,7 +92,7 @@ The sketches are the app's own and the examples of each package. Those that fail
 ## Not tested
 
 - **No real board has been used.** That covers uploading, resetting, unplugging, crashes from a real chip, live pin levels, programmers and bootloaders.
-- **Version 0.6.0 has not run on a real Windows.** The installer and its uninstaller ran in Wine only.
+- **Version 0.7.0 has not run on a real Windows.** The installer and its uninstaller ran in Wine only.
 - Installing boards, and libraries from the library list, by clicking in the app: the screens ran with a scripted backend, and the code behind them on its own.
 - Drawn pin layouts against real boards.
 - Map images: openstreetmap.org could not be reached from here.
